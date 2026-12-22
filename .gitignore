@@ -38,7 +38,10 @@ backend/qdrant_storage/
 # Evaluation temporary outputs
 evaluation/results/*.tmp
 
-# Private local learning curriculum (kept locally, not published)
+# Private local learning & mentoring files (kept locally, not published)
+AGENTS.md
+docs/LEARNING_LOG.md
+docs/INTERVIEW_PREP.md
 docs/curriculum/
 
 # OS / Editor

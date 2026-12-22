@@ -2,7 +2,7 @@
 
 This document describes RepoSage's end-to-end architecture, pipelines, data model, API contracts, security invariants, and snapshot provenance model.
 
-> **Grounding note:** Persistence tables, Pydantic contracts, and settings reflect the exact definitions in `backend/app/database/db.py`, `backend/app/models/schemas.py`, and `backend/app/config/settings.py`. Module boundaries for ingestion, parsing, retrieval, LLM providers, LangGraph workflow, and frontend UI align with the planned RepoSage architecture documented in `README.md` and `AGENTS.md`.
+> **Grounding note:** Persistence tables, Pydantic contracts, settings, and module boundaries reflect the implementation in `backend/app/` and `frontend/src/`.
 
 ---
 

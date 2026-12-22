@@ -86,9 +86,3 @@ RepoSage is designed to be demonstrated and studied against both a built-in fixt
 - **No unconstrained multi-agent swarms:** A single bounded `StateGraph` is easier to test, bound, debug, and explain than cooperating autonomous personas.
 - **No heavy infrastructure by default:** No Neo4j, Redis, or Kafka until measured scale proves SQLite + local Qdrant is insufficient.
 - **No fabricated certainty:** Static analysis cannot resolve every dynamic dispatch, reflection call, or runtime plugin; RepoSage marks heuristic edges with lower confidence and reports limitations explicitly.
-
----
-
-## Learning Goal Alongside Product Delivery
-
-RepoSage is intentionally structured as a **learn-after-build 10-part curriculum** under [`docs/curriculum/README.md`](curriculum/README.md). Every engineering concept is explained from fundamentals, mapped to real files, tested with hands-on break-it exercises, and verified via interactive `QUIZ ME Part N` checks tracked in [`docs/LEARNING_LOG.md`](LEARNING_LOG.md).

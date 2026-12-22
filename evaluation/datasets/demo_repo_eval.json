@@ -1,0 +1,195 @@
+{
+  "dataset_name": "demo_repo_eval",
+  "description": "21 curated evaluation questions grounded in sample_data/demo_repo across all 7 evaluation categories.",
+  "cases": [
+    {
+      "id": "loc_01",
+      "category": "code_location",
+      "question": "Where is verify_api_token defined and how does it compare tokens?",
+      "expected_files": ["app/auth.py"],
+      "expected_symbols": ["verify_api_token"],
+      "reference_answer": "verify_api_token is defined in app/auth.py and compares tokens using hmac.compare_digest.",
+      "should_abstain": false
+    },
+    {
+      "id": "loc_02",
+      "category": "code_location",
+      "question": "Where is is_destructive_action implemented and what patterns does it check?",
+      "expected_files": ["app/safety.py"],
+      "expected_symbols": ["is_destructive_action", "_DESTRUCTIVE_PATTERNS"],
+      "reference_answer": "is_destructive_action in app/safety.py checks command text against regex patterns like delete, remove, drop table, wipe, format disk, factory reset, and rm -rf.",
+      "should_abstain": false
+    },
+    {
+      "id": "loc_03",
+      "category": "code_location",
+      "question": "Which file defines CloudUnavailableError and CloudModelClient?",
+      "expected_files": ["app/cloud_client.py"],
+      "expected_symbols": ["CloudUnavailableError", "CloudModelClient"],
+      "reference_answer": "app/cloud_client.py defines CloudUnavailableError and CloudModelClient.",
+      "should_abstain": false
+    },
+    {
+      "id": "arch_01",
+      "category": "architecture",
+      "question": "Give an overview of the architecture and main modules in this repository.",
+      "expected_files": ["README.md", "app/router.py", "app/routes.py"],
+      "expected_symbols": ["route_request", "handle_voice_command"],
+      "reference_answer": "The demo repo has a TypeScript frontend client (frontend/src/apiClient.ts), HTTP routes (app/routes.py), central router (app/router.py) coordinating auth, safety, cloud client, and local fallback, and pytest tests.",
+      "should_abstain": false
+    },
+    {
+      "id": "arch_02",
+      "category": "architecture",
+      "question": "What configuration options are exposed by AppConfig?",
+      "expected_files": ["app/config.py"],
+      "expected_symbols": ["AppConfig"],
+      "reference_answer": "AppConfig defines cloud_model, local_model, cloud_timeout_seconds, enable_local_fallback, require_confirmation_for_destructive, and expected_api_token.",
+      "should_abstain": false
+    },
+    {
+      "id": "arch_03",
+      "category": "architecture",
+      "question": "How is the lightweight HTTP route registry implemented without external frameworks?",
+      "expected_files": ["app/routes.py"],
+      "expected_symbols": ["_MinimalApp", "health_check", "handle_voice_command"],
+      "reference_answer": "app/routes.py defines _MinimalApp with .get and .post decorators storing handlers in self.routes.",
+      "should_abstain": false
+    },
+    {
+      "id": "flow_01",
+      "category": "execution_flow",
+      "question": "How does route_request handle a CloudUnavailableError outage and fall back to local inference?",
+      "expected_files": ["app/router.py", "app/local_fallback.py", "app/cloud_client.py"],
+      "expected_symbols": ["route_request", "CloudUnavailableError", "run_local_model"],
+      "reference_answer": "route_request calls client.generate; on CloudUnavailableError, if enable_local_fallback is true it calls LocalFallbackEngine.run_local_model.",
+      "should_abstain": false
+    },
+    {
+      "id": "flow_02",
+      "category": "execution_flow",
+      "question": "How does a destructive voice command get gated behind user confirmation in route_request?",
+      "expected_files": ["app/router.py", "app/safety.py"],
+      "expected_symbols": ["route_request", "is_destructive_action", "confirm_destructive_command"],
+      "reference_answer": "When require_confirmation_for_destructive and is_destructive_action are true, route_request calls confirm_destructive_command and returns confirmation_required unless confirmed.",
+      "should_abstain": false
+    },
+    {
+      "id": "flow_03",
+      "category": "execution_flow",
+      "question": "What happens when a request arrives with a missing Authorization header in handle_voice_command?",
+      "expected_files": ["app/routes.py", "app/auth.py"],
+      "expected_symbols": ["handle_voice_command", "require_auth", "AuthPermissionError"],
+      "reference_answer": "handle_voice_command calls require_auth which raises AuthPermissionError; the handler catches it and returns status unauthorized.",
+      "should_abstain": false
+    },
+    {
+      "id": "dep_01",
+      "category": "dependency",
+      "question": "Which modules and symbols does app/router.py depend on?",
+      "expected_files": ["app/router.py"],
+      "expected_symbols": ["verify_api_token", "CloudModelClient", "LocalFallbackEngine", "confirm_destructive_command"],
+      "reference_answer": "app/router.py imports from app.auth, app.cloud_client, app.config, app.local_fallback, and app.safety.",
+      "should_abstain": false
+    },
+    {
+      "id": "dep_02",
+      "category": "dependency",
+      "question": "What helper function does LocalFallbackEngine.run_local_model call to build its payload?",
+      "expected_files": ["app/local_fallback.py"],
+      "expected_symbols": ["LocalFallbackEngine", "format_fallback_response"],
+      "reference_answer": "LocalFallbackEngine.run_local_model calls format_fallback_response.",
+      "should_abstain": false
+    },
+    {
+      "id": "dep_03",
+      "category": "dependency",
+      "question": "Which backend function does require_auth call to validate the extracted bearer token?",
+      "expected_files": ["app/auth.py"],
+      "expected_symbols": ["require_auth", "verify_api_token"],
+      "reference_answer": "require_auth extracts the token after Bearer and calls verify_api_token.",
+      "should_abstain": false
+    },
+    {
+      "id": "test_01",
+      "category": "tests",
+      "question": "Which tests verify local fallback behavior during a simulated cloud outage?",
+      "expected_files": ["tests/test_router.py"],
+      "expected_symbols": ["test_route_request_falls_back_to_local_on_cloud_outage"],
+      "reference_answer": "test_route_request_falls_back_to_local_on_cloud_outage in tests/test_router.py passes CloudModelClient(simulate_outage=True) and asserts fallback_used is True.",
+      "should_abstain": false
+    },
+    {
+      "id": "test_02",
+      "category": "tests",
+      "question": "How are destructive action confirmations tested in tests/test_router.py?",
+      "expected_files": ["tests/test_router.py"],
+      "expected_symbols": ["test_route_request_requires_confirmation_for_destructive_action"],
+      "reference_answer": "test_route_request_requires_confirmation_for_destructive_action checks confirmed=False yields confirmation_required and confirmed=True yields ok.",
+      "should_abstain": false
+    },
+    {
+      "id": "test_03",
+      "category": "tests",
+      "question": "Which unit test checks invalid and None API tokens?",
+      "expected_files": ["tests/test_router.py"],
+      "expected_symbols": ["test_verify_api_token", "test_route_request_rejects_invalid_token"],
+      "reference_answer": "test_verify_api_token tests valid, wrong, and None tokens; test_route_request_rejects_invalid_token checks AuthPermissionError.",
+      "should_abstain": false
+    },
+    {
+      "id": "abs_01",
+      "category": "negative_abstention",
+      "question": "How does this repository configure Redis caching and TTL eviction?",
+      "expected_files": [],
+      "expected_symbols": [],
+      "reference_answer": "Abstain: there is no Redis caching in the demo repository.",
+      "should_abstain": true
+    },
+    {
+      "id": "abs_02",
+      "category": "negative_abstention",
+      "question": "Where are the Kubernetes deployment manifests and Helm charts defined?",
+      "expected_files": [],
+      "expected_symbols": [],
+      "reference_answer": "Abstain: there are no Kubernetes manifests or Helm charts in the demo repository.",
+      "should_abstain": true
+    },
+    {
+      "id": "abs_03",
+      "category": "negative_abstention",
+      "question": "How does this repo use LangGraph or Django ORM models?",
+      "expected_files": [],
+      "expected_symbols": [],
+      "reference_answer": "Abstain: neither LangGraph nor Django exists in the demo repository.",
+      "should_abstain": true
+    },
+    {
+      "id": "cross_01",
+      "category": "cross_file",
+      "question": "Trace a voice command from sendVoiceCommand in frontend/src/apiClient.ts to handle_voice_command in app/routes.py.",
+      "expected_files": ["frontend/src/apiClient.ts", "app/routes.py"],
+      "expected_symbols": ["sendVoiceCommand", "handle_voice_command"],
+      "reference_answer": "sendVoiceCommand posts JSON {command, confirmed} with a Bearer Authorization header to /api/voice-command, handled by handle_voice_command in app/routes.py.",
+      "should_abstain": false
+    },
+    {
+      "id": "cross_02",
+      "category": "cross_file",
+      "question": "How do VoiceResponse fields in frontend/src/apiClient.ts align with route_request return dictionaries in app/router.py?",
+      "expected_files": ["frontend/src/apiClient.ts", "app/router.py"],
+      "expected_symbols": ["VoiceResponse", "route_request"],
+      "reference_answer": "Both use status, provider, model, fallback_used, fallback_reason, and reply.",
+      "should_abstain": false
+    },
+    {
+      "id": "cross_03",
+      "category": "cross_file",
+      "question": "Which frontend helper calls the backend /api/health endpoint defined in app/routes.py?",
+      "expected_files": ["frontend/src/apiClient.ts", "app/routes.py"],
+      "expected_symbols": ["checkAssistantHealth", "health_check"],
+      "reference_answer": "checkAssistantHealth in frontend/src/apiClient.ts fetches /api/health, which maps to health_check in app/routes.py.",
+      "should_abstain": false
+    }
+  ]
+}

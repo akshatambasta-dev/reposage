@@ -1,0 +1,192 @@
+{
+  "run_id": "eval_9274675a326e",
+  "repository_id": "repo_demo_eval",
+  "commit_sha": "sha-9969d1e3a172",
+  "dataset_name": "demo_repo_eval.json",
+  "top_k": 5,
+  "created_at": "2026-12-22T11:16:14.595159+00:00",
+  "embedding_model": "hash-embed-384",
+  "llm_provider": "mock/mock-grounded-v1",
+  "modes": [
+    {
+      "mode": "lexical",
+      "total_cases": 21,
+      "retrieval_cases": 18,
+      "precision_at_k": 0.2556,
+      "recall_at_k": 0.9074,
+      "mrr": 0.8333,
+      "citation_validity_rate": 1.0,
+      "citation_coverage": 1.0,
+      "abstention_accuracy": 1.0,
+      "p50_latency_ms": 30.34,
+      "p95_latency_ms": 33.59,
+      "failures": [
+        {
+          "case_id": "arch_01",
+          "category": "architecture",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "README.md",
+            "app/router.py",
+            "app/routes.py"
+          ],
+          "retrieved_files": [
+            "app/config.py",
+            "README.md"
+          ]
+        },
+        {
+          "case_id": "cross_01",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/routes.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "frontend/src/apiClient.ts"
+          ]
+        },
+        {
+          "case_id": "cross_02",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/router.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "frontend/src/apiClient.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "dense",
+      "total_cases": 21,
+      "retrieval_cases": 18,
+      "precision_at_k": 0.2444,
+      "recall_at_k": 0.8796,
+      "mrr": 0.9167,
+      "citation_validity_rate": 1.0,
+      "citation_coverage": 1.0,
+      "abstention_accuracy": 1.0,
+      "p50_latency_ms": 30.26,
+      "p95_latency_ms": 35.34,
+      "failures": [
+        {
+          "case_id": "flow_01",
+          "category": "execution_flow",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/cloud_client.py",
+            "app/local_fallback.py",
+            "app/router.py"
+          ],
+          "retrieved_files": [
+            "tests/test_router.py",
+            "app/cloud_client.py",
+            "README.md"
+          ]
+        },
+        {
+          "case_id": "flow_02",
+          "category": "execution_flow",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/router.py",
+            "app/safety.py"
+          ],
+          "retrieved_files": [
+            "app/safety.py",
+            "frontend/src/apiClient.ts",
+            "app/routes.py"
+          ]
+        },
+        {
+          "case_id": "cross_02",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/router.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "frontend/src/apiClient.ts",
+            "README.md",
+            "app/routes.py"
+          ]
+        },
+        {
+          "case_id": "cross_03",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/routes.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "app/routes.py"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "hybrid",
+      "total_cases": 21,
+      "retrieval_cases": 18,
+      "precision_at_k": 0.2889,
+      "recall_at_k": 0.9722,
+      "mrr": 0.8889,
+      "citation_validity_rate": 1.0,
+      "citation_coverage": 1.0,
+      "abstention_accuracy": 1.0,
+      "p50_latency_ms": 33.37,
+      "p95_latency_ms": 43.62,
+      "failures": [
+        {
+          "case_id": "cross_02",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/router.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "frontend/src/apiClient.ts",
+            "README.md"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "hybrid_graph",
+      "total_cases": 21,
+      "retrieval_cases": 18,
+      "precision_at_k": 0.2889,
+      "recall_at_k": 0.9722,
+      "mrr": 0.8889,
+      "citation_validity_rate": 1.0,
+      "citation_coverage": 1.0,
+      "abstention_accuracy": 1.0,
+      "p50_latency_ms": 36.18,
+      "p95_latency_ms": 40.91,
+      "failures": [
+        {
+          "case_id": "cross_02",
+          "category": "cross_file",
+          "reason": "missing_expected_file",
+          "expected_files": [
+            "app/router.py",
+            "frontend/src/apiClient.ts"
+          ],
+          "retrieved_files": [
+            "frontend/src/apiClient.ts",
+            "README.md"
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": "Measured offline against the indexed snapshot. run_answers=True."
+}

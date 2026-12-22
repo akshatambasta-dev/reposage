@@ -1,0 +1,66 @@
+{
+  "dataset_name": "portfolio_repos_template",
+  "description": "Starter template for adding 50-75 manually verified evaluation questions across your portfolio repositories (Lorraine, File2Base, VoltVision). Replace placeholder fields with real verified file paths, symbol names, and expected behaviors before running evaluations.",
+  "instructions": [
+    "Create separate JSON files per repository (e.g. lorraine_eval.json, file2base_eval.json, voltvision_eval.json) in evaluation/datasets/.",
+    "Include balanced questions across: code_location, architecture, execution_flow, dependency, tests, negative_abstention, cross_file.",
+    "Verify every expected_files path and expected_symbols name against the exact commit SHA you index.",
+    "Include at least 3-5 negative_abstention cases per repository asking about frameworks/features intentionally absent from that repo."
+  ],
+  "cases": [
+    {
+      "id": "lorraine_loc_01",
+      "category": "code_location",
+      "question": "REPLACE: Where is Lorraine's primary request router or orchestration entry point defined?",
+      "expected_files": ["REPLACE/path/to/file.py"],
+      "expected_symbols": ["REPLACE_SYMBOL"],
+      "reference_answer": "REPLACE with verified factual answer.",
+      "should_abstain": false
+    },
+    {
+      "id": "lorraine_abs_01",
+      "category": "negative_abstention",
+      "question": "REPLACE: Does Lorraine implement a feature that is intentionally absent from this commit?",
+      "expected_files": [],
+      "expected_symbols": [],
+      "reference_answer": "Abstain: feature is absent from the indexed snapshot.",
+      "should_abstain": true
+    },
+    {
+      "id": "file2base_flow_01",
+      "category": "execution_flow",
+      "question": "REPLACE: How does File2Base parse and transform an uploaded file into structured output?",
+      "expected_files": ["REPLACE/path/to/parser.py", "REPLACE/path/to/service.py"],
+      "expected_symbols": ["REPLACE_PARSER_FN"],
+      "reference_answer": "REPLACE with verified factual answer.",
+      "should_abstain": false
+    },
+    {
+      "id": "file2base_abs_01",
+      "category": "negative_abstention",
+      "question": "REPLACE: How does File2Base configure Kubernetes autoscaling or Kafka streams?",
+      "expected_files": [],
+      "expected_symbols": [],
+      "reference_answer": "Abstain: absent from indexed snapshot.",
+      "should_abstain": true
+    },
+    {
+      "id": "voltvision_cross_01",
+      "category": "cross_file",
+      "question": "REPLACE: How does the VoltVision frontend API client invoke the backend inference endpoint?",
+      "expected_files": ["REPLACE/frontend/src/api.ts", "REPLACE/backend/routes.py"],
+      "expected_symbols": ["REPLACE_CLIENT_FN", "REPLACE_ROUTE_FN"],
+      "reference_answer": "REPLACE with verified factual answer.",
+      "should_abstain": false
+    },
+    {
+      "id": "voltvision_test_01",
+      "category": "tests",
+      "question": "REPLACE: Which unit or integration tests cover VoltVision's core data processing pipeline?",
+      "expected_files": ["REPLACE/tests/test_pipeline.py"],
+      "expected_symbols": ["REPLACE_TEST_FN"],
+      "reference_answer": "REPLACE with verified factual answer.",
+      "should_abstain": false
+    }
+  ]
+}

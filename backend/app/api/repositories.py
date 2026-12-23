@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import posixpath
 import uuid
 from pathlib import Path, PurePosixPath
@@ -136,7 +137,7 @@ def index_repository(
     gh_token = extract_byok_github_token(request)
     req = payload or IndexRequest()
     try:
-        if req.background:
+        if req.background and not os.getenv("VERCEL"):
             snap, created = request.app.state.indexer.enqueue_index(
                 repo_id,
                 force_full=req.force_full,

@@ -103,30 +103,26 @@ The evaluation script writes reproducible JSON and Markdown reports to `evaluati
 
 ## Hosted Public Website Deployment
 
-For a **\$0/month** public web deployment with **no credit card required**, host the static frontend on **Vercel Hobby** and the backend Docker container on **Hugging Face Spaces** (2 vCPU, 16 GB RAM, sleeps only after 48h of zero traffic). A free-tier **Render** blueprint is also included as an alternative.
+For a **\$0/month** public web deployment with **no credit card required**, deploy both the Vite frontend and FastAPI backend together on **Vercel Hobby** using **Vercel Services** ([`vercel.json`](vercel.json)) and Python Fluid Compute. A free-tier **Render** blueprint is also included as an alternative.
 
-### 1. Backend on Hugging Face Spaces (Recommended \$0 Free)
+### 1. All-in-One on Vercel Hobby (Recommended \$0 Free)
 
-1. Create a new Space on [huggingface.co/spaces](https://huggingface.co/spaces):
-   - **SDK:** Docker
-   - **Template:** Blank
-   - **Hardware:** CPU basic (Free)
-   - **Visibility:** Public
-2. Push RepoSage's lightweight backend image ([`backend/Dockerfile.hf`](backend/Dockerfile.hf), port `7860`, non-root UID `1000`, root `GET /` health check) using the included script:
-   ```powershell
-   .\scripts\push_hf_space.ps1 -SpaceRepo "<your-hf-username>/<your-space-name>"
-   ```
-   *(Enter your Hugging Face username and a **Write** access token when prompted.)*
-3. In your Space's **Settings → Variables and secrets**, optionally set:
-   - `REPOSAGE_CORS_ORIGINS` — your deployed Vercel frontend origin(s)
-   - `GEMINI_API_KEY` — optional server fallback key (leave empty for pure BYOK)
-   - `GITHUB_TOKEN` — optional read-only token for higher GitHub API limits (5,000 req/hr)
-   - `REPOSAGE_QDRANT_URL` and `REPOSAGE_QDRANT_API_KEY` — optional Qdrant Cloud free-tier persistence
-4. Copy your Space's direct URL (`https://<user>-<space>.hf.space`) and set it as `VITE_API_BASE_URL` in Vercel.
+Root [`vercel.json`](vercel.json) composes both services under one URL (zero CORS configuration needed):
+
+- **Frontend (`frontend/`):** Static Vite build with SPA fallback to `/index.html`.
+- **Backend (`backend/`):** Python FastAPI function (`main:app`, Fluid Compute, 300s max duration, lightweight deps without `sentence-transformers`/`torch`).
+- **Recommended Vercel Environment Variables:**
+  - `REPOSAGE_ENV=production`
+  - `REPOSAGE_PUBLIC_MODE=true`
+  - `REPOSAGE_EMBEDDING_PROVIDER=hash` (`384` dims, \$0 cost; or `gemini` with `768` dims if you set a server `GEMINI_API_KEY`)
+  - `REPOSAGE_RATE_LIMIT_ENABLED=true`
+  - `REPOSAGE_DATA_DIR=/tmp/reposage_data`, `REPOSAGE_DB_PATH=/tmp/reposage_data/reposage.db`, `REPOSAGE_QDRANT_PATH=/tmp/reposage_data/qdrant_storage`
+  - *(Optional)* `GITHUB_TOKEN` (raises GitHub API limit from 60 to 5,000 req/hr) and `REPOSAGE_QDRANT_URL` / `REPOSAGE_QDRANT_API_KEY` for persistent free-tier Qdrant Cloud vectors.
+- *Note:* Serverless `/tmp` storage is ephemeral across cold starts (public GitHub repos re-index in ~1–4s).
 
 ### 2. Backend Alternative: Render Free (`render.yaml`)
 
-This repository also includes a Render Blueprint in [`render.yaml`](render.yaml) that builds [`backend/Dockerfile.hosted`](backend/Dockerfile.hosted):
+*(Note: Hugging Face Spaces now requires a paid PRO plan for Docker/Gradio compute Spaces.)* This repository includes a free-tier Render Blueprint in [`render.yaml`](render.yaml) that builds [`backend/Dockerfile.hosted`](backend/Dockerfile.hosted):
 
 - **Lightweight image (512 MB–1 GB RAM friendly):** Excludes `sentence-transformers` and `torch`.
 - **$0 Free-tier defaults (`plan: free`):** Targets Render's Free plan with **no paid persistent disk** (ephemeral `/app/data` resets on container restart and spins down after ~15 minutes of inactivity). Uses zero-cost `hash` embeddings (`REPOSAGE_EMBEDDING_PROVIDER=hash`, `REPOSAGE_EMBEDDING_DIM=384`) by default; optionally switch to `REPOSAGE_EMBEDDING_PROVIDER=gemini` with `REPOSAGE_EMBEDDING_DIM=768` if you configure a server `GEMINI_API_KEY`.

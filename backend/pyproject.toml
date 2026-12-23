@@ -17,6 +17,10 @@ dependencies = [
     "langgraph>=0.2.50",
     "langchain-core>=0.3.20",
     "google-genai>=1.0.0",
+]
+
+[project.optional-dependencies]
+local = [
     "sentence-transformers>=3.3.0",
 ]
 

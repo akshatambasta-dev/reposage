@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -43,7 +44,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        is_vercel = bool(os.getenv("VERCEL"))
         db_path = settings.reposage_db_path
+        if is_vercel and db_path == Path("data/reposage.db"):
+            db_path = Path("/tmp/reposage_data/reposage.db")
         db = Database(db_path)
 
         embedder = embedding_provider or create_embedding_provider(settings)
@@ -52,6 +56,8 @@ def create_app(
             vector_store = QdrantVectorStore(embedder=embedder, path=qdrant_path)
         else:
             qdrant_path = settings.reposage_qdrant_path
+            if is_vercel and qdrant_path == "data/qdrant_storage":
+                qdrant_path = "/tmp/reposage_data/qdrant_storage"
             vector_store = QdrantVectorStore(
                 embedder=embedder,
                 path=qdrant_path,

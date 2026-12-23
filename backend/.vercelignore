@@ -1,0 +1,12 @@
+tests
+data
+qdrant_storage
+.venv
+.env
+.env.*
+__pycache__
+.pytest_cache
+.ruff_cache
+*.db
+*.db-wal
+*.db-shm

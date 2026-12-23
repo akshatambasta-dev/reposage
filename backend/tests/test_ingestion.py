@@ -95,6 +95,9 @@ def test_security_filters_and_language_detection() -> None:
 
     assert is_allowed_extension(Path("a.py"), settings.allowed_extensions)
     assert is_allowed_extension(Path("a.TSX"), settings.allowed_extensions)
+    assert is_allowed_extension(Path("main.cjs"), settings.allowed_extensions)
+    assert is_allowed_extension(Path("util.mjs"), settings.allowed_extensions)
+    assert is_allowed_extension(Path("run.sh"), settings.allowed_extensions)
     assert not is_allowed_extension(Path("a.exe"), settings.allowed_extensions)
     assert not is_allowed_extension(Path("Makefile"), settings.allowed_extensions)
 
@@ -113,6 +116,8 @@ def test_security_filters_and_language_detection() -> None:
     assert detect_language(Path("schema.sql")) == "sql"
     assert detect_language(Path("index.html")) == "html"
     assert detect_language(Path("styles.css")) == "css"
+    assert detect_language(Path("run.sh")) == "shell"
+    assert detect_language(Path("main.cjs")) == "javascript"
     assert detect_language(Path("blob.bin")) == "unknown"
 
 
@@ -354,21 +359,88 @@ def test_github_connector_rate_limit_and_token_safety() -> None:
         with pytest.raises(GitHubIngestionError) as exc_info:
             ingest_github_repository("gh-rl", "https://github.com/acme/demo", settings, http_client=client)
     assert "rate limit" in str(exc_info.value).lower()
+    assert exc_info.value.status_code == 429
     assert secret_tok not in str(exc_info.value)
 
     def _too_many(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json={"message": "Too many requests"})
 
     with httpx.Client(transport=httpx.MockTransport(_too_many)) as client:
-        with pytest.raises(GitHubIngestionError):
+        with pytest.raises(GitHubIngestionError) as exc_429:
             ingest_github_repository("gh-429", "https://github.com/acme/demo", settings, http_client=client)
+    assert exc_429.value.status_code == 429
+
+    def _unauth(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"message": "Bad credentials"})
+
+    with httpx.Client(transport=httpx.MockTransport(_unauth)) as client:
+        with pytest.raises(GitHubIngestionError) as exc_401:
+            ingest_github_repository("gh-401", "https://github.com/acme/demo", settings, http_client=client)
+    assert exc_401.value.status_code == 401
 
     def _not_found(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(404, json={"message": "Not Found"})
 
     with httpx.Client(transport=httpx.MockTransport(_not_found)) as client:
-        with pytest.raises(GitHubIngestionError):
+        with pytest.raises(GitHubIngestionError) as exc_404:
             ingest_github_repository("gh-404", "https://github.com/acme/missing", settings, http_client=client)
+    assert exc_404.value.status_code == 404
+
+
+def test_github_connector_raw_content_and_blob_fallback() -> None:
+    requested_urls: list[str] = []
+    fallback_b64 = base64.b64encode(b"export const ok = true;\n").decode("ascii")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        requested_urls.append(url_str)
+        host = request.url.host
+        path = request.url.path
+
+        if host == "api.github.com":
+            if path == "/repos/acme/demo":
+                return httpx.Response(200, json={"default_branch": "main", "private": False})
+            if path == "/repos/acme/demo/commits/main":
+                return httpx.Response(
+                    200,
+                    json={"sha": "abc123def456", "commit": {"tree": {"sha": "root-tree"}}},
+                )
+            if path == "/repos/acme/demo/git/trees/root-tree":
+                return httpx.Response(
+                    200,
+                    json={
+                        "truncated": False,
+                        "tree": [
+                            {"path": "src/main.cjs", "type": "blob", "sha": "blob-cjs", "size": 25},
+                            {"path": "src/fallback.js", "type": "blob", "sha": "blob-fb", "size": 24},
+                        ],
+                    },
+                )
+            if path == "/repos/acme/demo/git/blobs/blob-fb":
+                return httpx.Response(200, json={"encoding": "base64", "content": fallback_b64})
+
+        if host == "raw.githubusercontent.com":
+            assert "Authorization" not in request.headers
+            if path == "/acme/demo/abc123def456/src/main.cjs":
+                return httpx.Response(200, content=b"module.exports = () => 1;\n")
+            if path == "/acme/demo/abc123def456/src/fallback.js":
+                return httpx.Response(404)
+
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    transport = httpx.MockTransport(_handler)
+    with httpx.Client(transport=transport) as client:
+        result = ingest_github_repository(
+            "gh-raw",
+            "https://github.com/acme/demo",
+            _make_settings(),
+            http_client=client,
+            prefer_raw_content=True,
+        )
+
+    assert [f.path for f in result.files] == ["src/fallback.js", "src/main.cjs"]
+    assert any("raw.githubusercontent.com/acme/demo/abc123def456/src/main.cjs" in u for u in requested_urls)
+    assert any("api.github.com/repos/acme/demo/git/blobs/blob-fb" in u for u in requested_urls)
 
 
 def test_index_demo_repo_end_to_end() -> None:

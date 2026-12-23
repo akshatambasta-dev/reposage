@@ -7,6 +7,7 @@ import type {
   HealthOut,
   IndexRequest,
   IndexStatusOut,
+  RepoGraphOut,
   RepoStructureOut,
   RepositoryCreate,
   RepositoryOut,
@@ -111,6 +112,16 @@ export const api = {
   getRepositoryStructure(repositoryId: string): Promise<RepoStructureOut> {
     return requestJson<RepoStructureOut>(
       `/repositories/${encodeURIComponent(repositoryId)}/structure`,
+    );
+  },
+
+  getRepositoryGraph(
+    repositoryId: string,
+    commitSha?: string,
+  ): Promise<RepoGraphOut> {
+    const query = commitSha ? `?commit_sha=${encodeURIComponent(commitSha)}` : "";
+    return requestJson<RepoGraphOut>(
+      `/repositories/${encodeURIComponent(repositoryId)}/graph${query}`,
     );
   },
 

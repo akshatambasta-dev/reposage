@@ -112,3 +112,76 @@ def test_langgraph_workflow_bounds_retries_and_abstains_on_absent_tech(tmp_path:
 
     qdrant.close()
     db.close()
+
+
+def test_conversational_overview_query_succeeds_without_false_abstention(tmp_path: Path) -> None:
+    assert classify_query_type("What does this app do in simple words?") == "overview"
+    assert classify_query_type("How does this project work?") == "overview"
+
+    db, qdrant, _snap, runner = _setup_runner(tmp_path)
+    response = runner.run(
+        ChatRequest(
+            repository_id="repo_demo",
+            question="What does this app do in simple words?",
+            retrieval_mode="hybrid_graph",
+            top_k=5,
+        )
+    )
+    assert response.query_type == "overview"
+    assert response.status == "ok"
+    assert any(c.verified for c in response.citations)
+    assert any(c.file_path == "README.md" for c in response.citations)
+    assert "**Short Answer**" in response.answer
+
+    qdrant.close()
+    db.close()
+
+
+def test_workflow_falls_back_gracefully_when_llm_raises(tmp_path: Path) -> None:
+    from app.llm.provider import LLMProvider, LLMResult
+
+    class _ExplodingLLM(LLMProvider):
+        provider_name = "gemini"
+        model_id = "gemini-4-hydrogen"
+
+        def generate(self, system_instruction, user_prompt, *, temperature=0.1, timeout_s=45.0) -> LLMResult:
+            raise RuntimeError("503 service_unavailable")
+
+    db, qdrant, _snap, runner = _setup_runner(tmp_path)
+    runner.llm_provider = _ExplodingLLM()
+
+    response = runner.run(
+        ChatRequest(
+            repository_id="repo_demo",
+            question="How does route_request fall back on CloudUnavailableError?",
+            retrieval_mode="hybrid_graph",
+            top_k=5,
+        )
+    )
+    assert response.status == "ok"
+    assert response.model_provider == "mock"
+    assert response.model_id == "mock-grounded-fallback"
+    assert any(c.verified for c in response.citations)
+    assert any("fallback" in lim.lower() for lim in response.limitations)
+
+    qdrant.close()
+    db.close()
+
+
+def test_camelcase_absent_tech_abstains_cleanly(tmp_path: Path) -> None:
+    db, qdrant, _snap, runner = _setup_runner(tmp_path)
+    response = runner.run(
+        ChatRequest(
+            repository_id="repo_demo",
+            question="Does this project use GraphQL and MongoDB?",
+            retrieval_mode="hybrid_graph",
+            top_k=5,
+        )
+    )
+    assert response.status == "abstained"
+    assert "INSUFFICIENT_EVIDENCE" in response.answer
+    assert "graphql" in response.answer.lower()
+    assert "mongodb" in response.answer.lower()
+
+    qdrant.close()
+    db.close()

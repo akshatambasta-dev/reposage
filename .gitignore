@@ -37,6 +37,8 @@ backend/qdrant_storage/
 
 # Evaluation temporary outputs
 evaluation/results/*.tmp
+evaluation/results/eval_*.json
+evaluation/results/eval_*.md
 
 # Private local learning & mentoring files (kept locally, not published)
 AGENTS.md

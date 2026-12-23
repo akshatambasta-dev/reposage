@@ -104,6 +104,64 @@ export interface RepoStructureOut {
   tree: TreeNode[];
 }
 
+export type GraphNodeKind = "repo" | "dir" | "file" | "route";
+export type GraphEdgeType =
+  | "CONTAINS"
+  | "IMPORTS"
+  | "CALLS"
+  | "REFERENCES"
+  | "TESTS"
+  | "ROUTE_HANDLES";
+
+export interface GraphSymbolBrief {
+  name: string;
+  qualified_name: string;
+  symbol_type: string;
+  start_line: number;
+  end_line: number;
+  signature: string;
+}
+
+export interface GraphNodeOut {
+  id: string;
+  label: string;
+  kind: GraphNodeKind;
+  path: string;
+  file_id?: string | null;
+  parent_id?: string | null;
+  language: string;
+  line_count: number;
+  size_bytes: number;
+  is_entry_point: boolean;
+  symbol_count: number;
+  symbols: GraphSymbolBrief[];
+  in_degree: number;
+  out_degree: number;
+}
+
+export interface GraphEdgeOut {
+  id: string;
+  source: string;
+  target: string;
+  type: GraphEdgeType;
+  source_symbol: string;
+  target_symbol: string;
+  line_number: number;
+  confidence: number;
+  extraction_method: string;
+}
+
+export interface RepoGraphOut {
+  repository_id: string;
+  repository_name: string;
+  commit_sha: string;
+  total_nodes: number;
+  total_edges: number;
+  languages: Record<string, number>;
+  nodes: GraphNodeOut[];
+  edges: GraphEdgeOut[];
+}
+
 export interface NumberedLine {
   line?: number;
   line_number?: number;

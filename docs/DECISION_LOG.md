@@ -112,3 +112,15 @@ This log records the major engineering decisions in RepoSage, why each choice wa
 - **Alternatives Considered:**
   - Sandboxed execution tools (e.g., running `pytest` inside target repos) — deferred until isolated container sandboxing is truly needed and hardened.
 - **Trade-offs & Limits:** RepoSage cannot verify runtime-only behavior (dynamic SQL, live env vars, failing tests) and must explicitly disclose those static-analysis limits in answers.
+
+---
+
+## ADR-011: Rate-Limit-Safe GitHub Raw Fetching, Gemini Failover & Plain-English Synthesis
+- **Status:** Accepted
+- **Context:** Testing RepoSage against real public GitHub repositories (`lorraine`, `file2base`, `portfolio-site-akshat`, `voltvixion-site`) exposed four production bottlenecks: (1) fetching one REST `/git/blobs/{sha}` call per file exhausted the 60 req/hr unauthenticated GitHub limit; (2) unhandled `GitHubIngestionError` returned HTTP `500`; (3) transient `503`/`429` spikes on `gemini-4-hydrogen` caused hangs or errors; and (4) robotic chunk-header dumps and grouped citations like `[a.py:1-5, b.py:1-4]` hurt readability and citation parsing.
+- **Decision:**
+  - Fetch public GitHub file contents via `raw.githubusercontent.com/{owner}/{repo}/{commit_sha}/{path}` using a bounded 6-worker thread pool (falling back to `/git/blobs/` on 403/404 and keeping `Authorization` headers strictly off `raw.githubusercontent.com`), reserving GitHub REST calls to 3 metadata requests per index.
+  - Attach `status_code` to `GitHubIngestionError` so `/api/repositories/{repo_id}/index` returns clean `400`/`401`/`403`/`404`/`429`/`502` responses.
+  - Disable hidden SDK retries and add model failover in `GeminiLLMProvider` (`gemini-4-hydrogen` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`), plus a grounded local `MockLLMProvider` fallback in `workflow.py`.
+  - Rewrite `SYSTEM_INSTRUCTION` and `MockLLMProvider` to answer in simplified, plain English (`Short Answer` / `How It Works` / `Where to Look`), strip synthetic chunk headers, resolve relative JS/TS/Python imports in `/graph`, match absent-tech checks against both raw lowercase words and camelCase tokens (catching `GraphQL`, `MongoDB`), pin explicitly named files and overview anchor files, and parse grouped bracket citations in `CitationValidator`.
+- **Trade-offs & Limits:** Failover adds ~1–2s when the primary model returns `503`, and `raw.githubusercontent.com` is only used for public repositories (private repositories remain on the authenticated Git Blobs REST API).

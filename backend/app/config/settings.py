@@ -12,8 +12,13 @@ DEFAULT_ALLOWED_EXTENSIONS: tuple[str, ...] = (
     ".py",
     ".js",
     ".jsx",
+    ".cjs",
+    ".mjs",
     ".ts",
     ".tsx",
+    ".mts",
+    ".cts",
+    ".sh",
     ".md",
     ".rst",
     ".txt",
@@ -104,6 +109,7 @@ class Settings(BaseSettings):
     reposage_llm_provider: str = "gemini"  # gemini | openai_compatible | mock
     gemini_api_key: SecretStr = SecretStr("")
     reposage_gemini_model: str = "gemini-4-hydrogen"
+    reposage_gemini_fallback_models: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
 
     # Optional OpenAI-compatible provider (e.g., NVIDIA NIM, Ollama)
     nvidia_api_key: SecretStr = SecretStr("")
@@ -143,6 +149,10 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.reposage_cors_origins.split(",") if o.strip()]
+
+    @property
+    def gemini_fallback_models_list(self) -> list[str]:
+        return [m.strip() for m in self.reposage_gemini_fallback_models.split(",") if m.strip()]
 
     @property
     def has_gemini_key(self) -> bool:

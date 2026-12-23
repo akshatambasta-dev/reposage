@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
 import {
   AlertTriangle,
   BarChart3,
@@ -15,6 +16,7 @@ import type {
   RepositoryOut,
   RetrievalMode,
 } from "../types/api";
+import { LiquidGlassCanvas } from "./liquid-glass/LiquidGlassCanvas";
 
 interface EvaluationPanelProps {
   repositories: RepositoryOut[];
@@ -24,10 +26,10 @@ interface EvaluationPanelProps {
 const ALL_MODES: RetrievalMode[] = ["lexical", "dense", "hybrid", "hybrid_graph"];
 
 const MODE_COLORS: Record<RetrievalMode, string> = {
-  lexical: "#94a3b8",
-  dense: "#38bdf8",
-  hybrid: "#a78bfa",
-  hybrid_graph: "#10b981",
+  lexical: "#8a9bb0",
+  dense: "#7dd3fc",
+  hybrid: "#d8e4f2",
+  hybrid_graph: "#34d399",
 };
 
 function fmtPct(val?: number | null): string {
@@ -63,6 +65,7 @@ export function EvaluationPanel({
   repositories,
   selectedRepoId,
 }: EvaluationPanelProps) {
+  const evalRootRef = useRef<HTMLDivElement>(null);
   const [datasets, setDatasets] = useState<string[]>([]);
   const [datasetName, setDatasetName] = useState<string>("demo_repo_eval.json");
   const [repoId, setRepoId] = useState<string>(selectedRepoId ?? "");
@@ -176,9 +179,18 @@ export function EvaluationPanel({
   ];
 
   return (
-    <div className="eval-workspace">
-      <div className="eval-container">
-        <div className="eval-card">
+    <div ref={evalRootRef} className="eval-liquid-shell">
+      <LiquidGlassCanvas containerRef={evalRootRef} dimWhenPanelOpen={false} />
+      <div className="eval-scroll-layer">
+        <div className="eval-container eval-liquid-content">
+        <motion.div
+          layout
+          data-liquid-card="eval-controls"
+          className="eval-card liquid-card-surface"
+          initial={{ opacity: 0, scale: 0.98 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+        >
           <div className="eval-card-header">
             <div className="eval-card-title">
               <BarChart3 size={15} color="#10b981" />
@@ -299,10 +311,17 @@ export function EvaluationPanel({
               <span>{error}</span>
             </div>
           )}
-        </div>
+        </motion.div>
 
         {!result ? (
-          <div className="eval-card">
+          <motion.div
+            layout
+            data-liquid-card="eval-empty"
+            className="eval-card liquid-card-surface"
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+          >
             <div className="empty-state-box">
               <BarChart3 size={28} color="#324154" />
               <div style={{ color: "var(--text-secondary)", fontWeight: 500 }}>
@@ -314,10 +333,17 @@ export function EvaluationPanel({
                 citation validity, abstention accuracy, and latency.
               </span>
             </div>
-          </div>
+          </motion.div>
         ) : (
           <>
-            <div className="eval-card">
+            <motion.div
+              layout
+              data-liquid-card="eval-table"
+              className="eval-card liquid-card-surface"
+              initial={{ opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            >
               <div className="eval-card-header">
                 <div className="eval-card-title">
                   <span>Side-by-Side Comparison</span>
@@ -405,9 +431,16 @@ export function EvaluationPanel({
                   </tbody>
                 </table>
               </div>
-            </div>
+            </motion.div>
 
-            <div className="eval-card">
+            <motion.div
+              layout
+              data-liquid-card="eval-bars"
+              className="eval-card liquid-card-surface"
+              initial={{ opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.04 }}
+            >
               <div className="eval-card-header">
                 <div className="eval-card-title">Visual Metric Comparison</div>
               </div>
@@ -443,9 +476,9 @@ export function EvaluationPanel({
                   </div>
                 ))}
               </div>
-            </div>
+            </motion.div>
 
-            <div className="eval-card">
+            <div data-liquid-card="eval-failures" className="eval-card liquid-card-surface">
               <div className="eval-card-header">
                 <div className="eval-card-title">Failure Breakdown</div>
               </div>
@@ -564,6 +597,7 @@ export function EvaluationPanel({
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );

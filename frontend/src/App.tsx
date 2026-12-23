@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
 import {
   AlertTriangle,
   BarChart3,
+  Droplets,
   GitCommitHorizontal,
   MessageSquareCode,
-  Terminal,
+  Network,
+  Plus,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { api, streamChat } from "./services/api";
@@ -12,26 +16,44 @@ import type {
   Citation,
   CodeTarget,
   FileContentOut,
+  GraphNodeOut,
   HealthOut,
+  RepoGraphOut,
   RepoStructureOut,
   RepositoryCreate,
   RepositoryOut,
   RetrievalMode,
   TreeNode,
 } from "./types/api";
+import { BrandLogo } from "./components/BrandLogo";
+import { LoadingScreen } from "./components/LoadingScreen";
+import { RepoWeb3D } from "./components/RepoWeb3D";
+import { NodeInspectorDrawer } from "./components/NodeInspectorDrawer";
+import { FluidBackdrop } from "./components/fluid-bg/FluidBackdrop";
+import { LiquidGlassCanvas } from "./components/liquid-glass/LiquidGlassCanvas";
 import { RepoSidebar } from "./components/RepoSidebar";
 import { ChatPanel, type ConversationTurn } from "./components/ChatPanel";
 import { CodeViewer } from "./components/CodeViewer";
 import { EvaluationPanel } from "./components/EvaluationPanel";
 
-type AppMode = "investigate" | "evaluate";
+type AppMode = "web" | "investigate" | "evaluate";
 
 function createTurnId(): string {
   return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export default function App() {
-  const [mode, setMode] = useState<AppMode>("investigate");
+  const [mode, setMode] = useState<AppMode>("web");
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashReplayKey, setSplashReplayKey] = useState(0);
+  const [bootDone, setBootDone] = useState(false);
+  const [fluidEnabled, setFluidEnabled] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return true;
+    }
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+
   const [health, setHealth] = useState<HealthOut | null>(null);
   const [healthOffline, setHealthOffline] = useState(false);
 
@@ -43,6 +65,11 @@ export default function App() {
 
   const [structure, setStructure] = useState<RepoStructureOut | null>(null);
   const [structureLoading, setStructureLoading] = useState(false);
+
+  const [graph, setGraph] = useState<RepoGraphOut | null>(null);
+  const [graphLoading, setGraphLoading] = useState(false);
+  const [graphError, setGraphError] = useState<string | null>(null);
+  const [selectedWebNode, setSelectedWebNode] = useState<GraphNodeOut | null>(null);
 
   const [codeTarget, setCodeTarget] = useState<CodeTarget | null>(null);
   const [openFile, setOpenFile] = useState<FileContentOut | null>(null);
@@ -57,6 +84,7 @@ export default function App() {
   >({});
   const [isStreaming, setIsStreaming] = useState(false);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const webWorkspaceRef = useRef<HTMLElement | null>(null);
 
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -105,30 +133,57 @@ export default function App() {
     }
   }, []);
 
+  const fetchGraph = useCallback(async (repoId: string) => {
+    setGraphLoading(true);
+    setGraphError(null);
+    try {
+      const data = await api.getRepositoryGraph(repoId);
+      setGraph(data);
+    } catch (err) {
+      setGraph(null);
+      setGraphError(
+        err instanceof Error ? err.message : "Failed to load codebase web graph.",
+      );
+    } finally {
+      setGraphLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    void fetchHealth();
-    void fetchRepositories();
+    let active = true;
+    void Promise.allSettled([fetchHealth(), fetchRepositories()]).finally(() => {
+      if (active) setBootDone(true);
+    });
     const interval = window.setInterval(() => {
       void fetchHealth();
     }, 30000);
-    return () => window.clearInterval(interval);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
   }, [fetchHealth, fetchRepositories]);
 
   useEffect(() => {
     if (!selectedRepoId) {
       setStructure(null);
+      setGraph(null);
+      setSelectedWebNode(null);
       return;
     }
     const repo = repositories.find((r) => r.id === selectedRepoId);
     if (repo?.latest_snapshot) {
       void fetchStructure(selectedRepoId);
+      void fetchGraph(selectedRepoId);
     } else {
       setStructure(null);
+      setGraph(null);
+      setSelectedWebNode(null);
     }
   }, [
     selectedRepoId,
     repositories.find((r) => r.id === selectedRepoId)?.latest_snapshot?.id,
     fetchStructure,
+    fetchGraph,
   ]);
 
   // Abort active stream if user switches repositories or unmounts
@@ -143,6 +198,7 @@ export default function App() {
     streamAbortRef.current?.abort();
     setIsStreaming(false);
     setSelectedRepoId(repoId);
+    setSelectedWebNode(null);
     setCodeTarget(null);
     setOpenFile(null);
     setFileError(null);
@@ -161,7 +217,7 @@ export default function App() {
         await api.indexRepository(repoId, { force_full: forceFull });
         await fetchRepositories();
         if (repoId === selectedRepoId) {
-          await fetchStructure(repoId);
+          await Promise.all([fetchStructure(repoId), fetchGraph(repoId)]);
         }
       } catch (err) {
         setBannerError(
@@ -177,7 +233,7 @@ export default function App() {
         });
       }
     },
-    [fetchRepositories, fetchStructure, selectedRepoId],
+    [fetchRepositories, fetchStructure, fetchGraph, selectedRepoId],
   );
 
   const handleConnectRepo = async (payload: RepositoryCreate) => {
@@ -364,41 +420,146 @@ export default function App() {
       ? "Backend API unreachable at /api/health"
       : "Checking backend health...";
 
-  return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="topbar-left">
-          <div className="brand">
-            <span className="brand-mark">
-              <Terminal size={14} />
-            </span>
-            <span>RepoSage</span>
-          </div>
-          <span className="brand-sub">Codebase Intelligence Workbench</span>
-        </div>
+  const handleSelectWebNode = async (node: GraphNodeOut | null) => {
+    setSelectedWebNode(node);
+    if (!node || !selectedRepoId) return;
+    if (node.kind === "file") {
+      setCodeTarget({ filePath: node.path, fileId: node.file_id });
+      setFileLoading(true);
+      setFileError(null);
+      try {
+        const content = node.file_id
+          ? await api.getFileById(node.file_id)
+          : await api.getFileByPath(selectedRepoId, node.path);
+        setOpenFile(content);
+      } catch (err) {
+        setOpenFile(null);
+        setFileError(
+          err instanceof Error ? err.message : `Failed to load ${node.path}.`,
+        );
+      } finally {
+        setFileLoading(false);
+      }
+    } else if (node.kind === "route" && node.path) {
+      setCodeTarget({ filePath: node.path });
+      setFileLoading(true);
+      setFileError(null);
+      try {
+        const content = await api.getFileByPath(selectedRepoId, node.path);
+        setOpenFile(content);
+      } catch (err) {
+        setOpenFile(null);
+        setFileError(err instanceof Error ? err.message : `Failed to load ${node.path}.`);
+      } finally {
+        setFileLoading(false);
+      }
+    }
+  };
 
-        <div className="topbar-center">
-          <nav className="mode-tabs" aria-label="Workspace mode">
-            <button
-              type="button"
-              className={`mode-tab ${mode === "investigate" ? "active" : ""}`}
-              onClick={() => setMode("investigate")}
-            >
-              <MessageSquareCode size={13} />
-              Investigate
-            </button>
-            <button
-              type="button"
-              className={`mode-tab ${mode === "evaluate" ? "active" : ""}`}
-              onClick={() => setMode("evaluate")}
-            >
-              <BarChart3 size={13} />
-              Evaluate
-            </button>
-          </nav>
-        </div>
+  const handleJumpToSymbol = async (
+    node: GraphNodeOut,
+    startLine: number,
+    endLine: number,
+  ) => {
+    if (!selectedRepoId || !node.path) return;
+    setCodeTarget({ filePath: node.path, fileId: node.file_id, startLine, endLine });
+    if (openFile?.path === node.path) return;
+    setFileLoading(true);
+    setFileError(null);
+    try {
+      const content = node.file_id
+        ? await api.getFileById(node.file_id)
+        : await api.getFileByPath(selectedRepoId, node.path);
+      setOpenFile(content);
+    } catch (err) {
+      setOpenFile(null);
+      setFileError(err instanceof Error ? err.message : `Failed to load ${node.path}.`);
+    } finally {
+      setFileLoading(false);
+    }
+  };
+
+  const handleReplayIntro = () => {
+    setSplashReplayKey((k) => k + 1);
+    setShowSplash(true);
+  };
+
+  const citedFilePaths = new Set<string>();
+  for (const turn of activeTurns) {
+    if (turn.response) {
+      for (const c of turn.response.citations) {
+        if (c.verified) citedFilePaths.add(c.file_path);
+      }
+    }
+  }
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <LayoutGroup>
+        <div className="app-shell">
+          <AnimatePresence>
+            {showSplash && (
+              <LoadingScreen
+                key={`splash-${splashReplayKey}`}
+                ready={bootDone}
+                replayKey={splashReplayKey}
+                onDismiss={() => setShowSplash(false)}
+              />
+            )}
+          </AnimatePresence>
+
+          <header className="topbar">
+            <div className="topbar-left">
+              <BrandLogo onClick={handleReplayIntro} />
+            </div>
+
+            <div className="topbar-center">
+              <nav className="mode-tabs" aria-label="Workspace mode">
+                {(
+                  [
+                    ["web", "Web", Network],
+                    ["investigate", "Normal", MessageSquareCode],
+                    ["evaluate", "Evaluate", BarChart3],
+                  ] as const
+                ).map(([key, label, Icon]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`mode-tab ${mode === key ? "active" : ""}`}
+                    onClick={() => setMode(key)}
+                  >
+                    {mode === key && (
+                      <motion.span
+                        layoutId="active-mode-liquid-pill"
+                        className="mode-tab-pill-bg"
+                        transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                      />
+                    )}
+                    <span className="pill-label-fg">
+                      <Icon size={13} />
+                      <span>{label}</span>
+                    </span>
+                  </button>
+                ))}
+              </nav>
+            </div>
 
         <div className="topbar-right">
+          {repositories.length > 1 && mode === "web" && (
+            <select
+              className="topbar-repo-select"
+              value={selectedRepoId ?? ""}
+              onChange={(e) => handleSelectRepo(e.target.value)}
+              aria-label="Select repository"
+            >
+              {repositories.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           {selectedRepo && (
             <div className="active-context-pill" title={selectedRepo.path_or_url}>
               <span className="repo-name">{selectedRepo.name}</span>
@@ -409,6 +570,46 @@ export default function App() {
                   : "no snapshot"}
               </span>
             </div>
+          )}
+
+          {mode === "web" && selectedRepo && (
+            <button
+              type="button"
+              className="topbar-action-btn"
+              disabled={indexingRepoIds.has(selectedRepo.id)}
+              onClick={() => void handleIndexRepo(selectedRepo.id, false)}
+              title="Re-index repository snapshot"
+            >
+              <RefreshCw
+                size={12}
+                className={indexingRepoIds.has(selectedRepo.id) ? "spin" : ""}
+              />
+              <span>Re-Index</span>
+            </button>
+          )}
+
+          {mode === "investigate" && (
+            <button
+              type="button"
+              className={`topbar-action-btn ${fluidEnabled ? "is-lit" : ""}`}
+              onClick={() => setFluidEnabled((f) => !f)}
+              title={fluidEnabled ? "Disable ambient fluid backdrop" : "Enable ambient fluid backdrop"}
+            >
+              <Droplets size={12} />
+              <span>Fluid</span>
+            </button>
+          )}
+
+          {mode === "web" && (
+            <button
+              type="button"
+              className="topbar-action-btn"
+              onClick={() => setMode("investigate")}
+              title="Connect or manage repositories in Normal mode"
+            >
+              <Plus size={12} />
+              <span>Repos</span>
+            </button>
           )}
 
           <div className="health-indicator" title={healthTooltip}>
@@ -452,9 +653,50 @@ export default function App() {
         </div>
       )}
 
-      {mode === "investigate" ? (
-        <main className="workbench">
-          <div className="pane pane-surface">
+      {mode === "web" ? (
+        <main ref={webWorkspaceRef} className="web-workspace">
+          {!showSplash && <LiquidGlassCanvas containerRef={webWorkspaceRef} />}
+          <RepoWeb3D
+            graph={graph}
+            loading={graphLoading}
+            error={graphError}
+            repository={selectedRepo}
+            isIndexing={selectedRepo ? indexingRepoIds.has(selectedRepo.id) : false}
+            selectedNodeId={selectedWebNode?.id ?? null}
+            drawerOpen={Boolean(selectedWebNode && graph)}
+            citedFilePaths={citedFilePaths}
+            onSelectNode={(node) => void handleSelectWebNode(node)}
+            onOpenConnect={() => setMode("investigate")}
+            onIndexRepo={(id) => void handleIndexRepo(id, false)}
+          />
+
+          <AnimatePresence>
+            {selectedWebNode && graph && (
+              <NodeInspectorDrawer
+                key={selectedWebNode.id}
+                node={selectedWebNode}
+                graph={graph}
+                turns={activeTurns}
+                isStreaming={isStreaming}
+                openFile={openFile}
+                fileLoading={fileLoading}
+                fileError={fileError}
+                codeTarget={codeTarget}
+                onClose={() => setSelectedWebNode(null)}
+                onSelectNode={(n) => void handleSelectWebNode(n)}
+                onAskQuestion={(q) => void handleAsk(q)}
+                onStopStream={handleStopStream}
+                onClickCitation={(c) => void handleOpenCitation(c)}
+                onJumpToSymbol={(n, s, e) => void handleJumpToSymbol(n, s, e)}
+                onSwitchToNormal={() => setMode("investigate")}
+              />
+            )}
+          </AnimatePresence>
+        </main>
+      ) : mode === "investigate" ? (
+        <main className="workbench workbench-fluid-host">
+          <FluidBackdrop enabled={fluidEnabled && !showSplash} />
+          <div className="pane pane-surface glass-pane">
             <RepoSidebar
               repositories={repositories}
               selectedRepoId={selectedRepoId}
@@ -469,7 +711,7 @@ export default function App() {
             />
           </div>
 
-          <div className="pane">
+          <div className="pane glass-pane">
             <ChatPanel
               repositoryName={selectedRepo?.name ?? null}
               hasSnapshot={hasSnapshot}
@@ -486,7 +728,7 @@ export default function App() {
             />
           </div>
 
-          <div className="pane">
+          <div className="pane glass-pane">
             <CodeViewer
               target={codeTarget}
               file={openFile}
@@ -496,13 +738,15 @@ export default function App() {
           </div>
         </main>
       ) : (
-        <main className="eval-workspace">
+        <main className="eval-workspace-shell">
           <EvaluationPanel
             repositories={repositories}
             selectedRepoId={selectedRepoId}
           />
         </main>
       )}
-    </div>
+        </div>
+      </LayoutGroup>
+    </MotionConfig>
   );
 }

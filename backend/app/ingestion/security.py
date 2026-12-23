@@ -32,6 +32,7 @@ _LANGUAGE_BY_EXT: dict[str, str] = {
     ".html": "html",
     ".htm": "html",
     ".css": "css",
+    ".sh": "shell",
 }
 
 _ENTRY_POINT_NAMES: frozenset[str] = frozenset(

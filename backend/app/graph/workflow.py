@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -13,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from app.config.settings import Settings
 from app.database.db import Database
 from app.graph.tools import RepoSageToolkit, ToolCallLimitError
-from app.llm.provider import LLMProvider
+from app.llm.provider import LLMProvider, MockLLMProvider
 from app.models.schemas import (
     ChatRequest,
     ChatResponse,
@@ -79,6 +80,63 @@ _QUERY_STOP = {
     "list",
     "tell",
     "me",
+    "app",
+    "application",
+    "software",
+    "system",
+    "codebase",
+    "work",
+    "works",
+    "working",
+    "simple",
+    "simply",
+    "easy",
+    "plain",
+    "english",
+    "terms",
+    "words",
+    "understand",
+    "please",
+    "help",
+    "brief",
+    "briefly",
+    "basically",
+    "overall",
+    "purpose",
+    "main",
+    "give",
+    "describe",
+    "summary",
+    "summarize",
+    "overview",
+    "detail",
+    "details",
+    "actually",
+    "really",
+    "do",
+    "did",
+    "make",
+    "made",
+    "built",
+    "build",
+    "run",
+    "runs",
+    "running",
+    "start",
+    "starts",
+    "happen",
+    "happens",
+    "thing",
+    "things",
+    "part",
+    "parts",
+    "step",
+    "steps",
+    "way",
+    "entire",
+    "whole",
+    "high",
+    "level",
 }
 
 _ABSENT_TECH_TERMS = {
@@ -101,6 +159,11 @@ _ABSENT_TECH_TERMS = {
     "stripe",
     "grpc",
 }
+_MENTIONED_FILE_RE = re.compile(
+    r"\b([A-Za-z0-9_./-]+\.(?:py|js|jsx|cjs|mjs|ts|tsx|md|json|toml|yml|yaml|html|css|sql|sh))\b",
+    re.IGNORECASE,
+)
+_RAW_WORD_RE = re.compile(r"[a-z0-9]+")
 
 
 class RepoSageState(TypedDict, total=False):
@@ -139,12 +202,38 @@ def classify_query_type(question: str) -> QueryType:
         return "debugging_hypothesis"
     if any(w in q for w in ("impact", "break if", "affect", "depends on", "depend on", "callers of", "who calls", "blast radius", "change ")):
         return "impact_analysis"
-    if any(w in q for w in ("flow", "pipeline", "trace", "step by step", "how does", "lifecycle", "request goes", "end to end", "end-to-end", "fallback")):
-        return "execution_flow"
     if any(w in q for w in ("doc", "document", "readme", "onboarding", "setup", "install", "how to run", "explain module")):
         return "documentation"
-    if any(w in q for w in ("overview", "architecture", "summary", "summarize", "structure", "entry point", "main modules", "what does this repo")):
+    if any(
+        w in q
+        for w in (
+            "what does this project",
+            "what does this app",
+            "what does this codebase",
+            "what does this repo",
+            "what is this",
+            "tell me about",
+            "explain this repo",
+            "explain this project",
+            "explain this app",
+            "how does this repo",
+            "how does this project",
+            "how does this app",
+            "purpose of this",
+            "in simple words",
+            "simple terms",
+            "overview",
+            "architecture",
+            "summary",
+            "summarize",
+            "structure",
+            "entry point",
+            "main modules",
+        )
+    ):
         return "overview"
+    if any(w in q for w in ("flow", "pipeline", "trace", "step by step", "how does", "lifecycle", "request goes", "end to end", "end-to-end", "fallback")):
+        return "execution_flow"
     return "code_search"
 
 
@@ -286,9 +375,10 @@ def build_investigation_graph(
     def expand_context(state: RepoSageState) -> dict[str, Any]:
         started = time.perf_counter()
         q_type = state.get("query_type", "code_search")
-        chunks = state.get("retrieved_chunks", [])
+        chunks = list(state.get("retrieved_chunks", []))
         rel_lines: list[str] = []
         related_symbols: list[str] = []
+        inspected = list(state.get("inspected_files", []))
 
         # Collect candidate symbols from top retrieved chunks
         seed_symbols: list[str] = []
@@ -300,12 +390,97 @@ def build_investigation_graph(
                     seed_symbols.append(short)
 
         try:
+            # If the user explicitly named a file (e.g. "app.py" or "engine/analyzer.py"),
+            # ensure its most relevant chunks are included so large sibling files don't drown it out.
+            mentioned_files = list(dict.fromkeys(_MENTIONED_FILE_RE.findall(state["question"])))
+            if mentioned_files:
+                snap_files = toolkit.db.list_files_for_snapshot(state["snapshot_id"])
+                q_terms = {t for t in tokenize_code_text(state["question"]) if t not in _QUERY_STOP}
+                q_terms |= {"route", "render", "serve", "send", "handler"} & set(
+                    _RAW_WORD_RE.findall(state["question"].lower())
+                )
+                existing_ids = {rc.chunk.chunk_id for rc in chunks}
+                pinned: list[RetrievedChunk] = []
+                for mf in mentioned_files[:2]:
+                    mf_low = mf.replace("\\", "/").lower()
+                    matched_paths = [
+                        f.path
+                        for f in snap_files
+                        if f.path.lower() == mf_low or f.path.lower().endswith("/" + mf_low)
+                    ]
+                    for mp in matched_paths[:1]:
+                        file_chunks = toolkit.db.get_chunks_for_snapshot(
+                            state["snapshot_id"], file_path=mp
+                        )
+                        scored = sorted(
+                            file_chunks,
+                            key=lambda ch: (
+                                len(q_terms & set(tokenize_code_text(ch.content))),
+                                1 if "@app." in ch.content or "router." in ch.content or "export " in ch.content else 0,
+                                -ch.start_line,
+                            ),
+                            reverse=True,
+                        )
+                        for ch in scored[:3]:
+                            if ch.chunk_id in existing_ids:
+                                continue
+                            existing_ids.add(ch.chunk_id)
+                            pinned.append(
+                                RetrievedChunk(
+                                    chunk=ch,
+                                    score=0.06,
+                                    retrieval_source="graph_expansion",
+                                    rank=None,
+                                )
+                            )
+                if pinned:
+                    chunks = (pinned + chunks)[:max_context_chunks]
+                    for idx, item in enumerate(chunks, start=1):
+                        item.rank = idx
+                    inspected = sorted({rc.chunk.file_path for rc in chunks})
+
             if q_type in ("overview", "documentation"):
                 struct = toolkit.get_repo_structure()
                 rel_lines.append(
                     f"Repository structure: {struct['total_files']} files, "
                     f"languages={struct['languages']}, entry_points={struct['entry_points']}"
                 )
+                # Ensure high-signal anchor files (README, manifests, entry points) are included.
+                anchor_candidates: list[str] = [
+                    "README.md",
+                    "readme.md",
+                    "package.json",
+                    "pyproject.toml",
+                    *list(struct.get("entry_points", []))[:2],
+                ]
+                existing_ids = {rc.chunk.chunk_id for rc in chunks}
+                added_anchors: list[RetrievedChunk] = []
+                for anchor_path in dict.fromkeys(anchor_candidates):
+                    if len(added_anchors) >= 3:
+                        break
+                    file_chunks = toolkit.db.get_chunks_for_snapshot(
+                        state["snapshot_id"], file_path=anchor_path
+                    )
+                    if not file_chunks:
+                        continue
+                    first_ch = file_chunks[0]
+                    if first_ch.chunk_id in existing_ids:
+                        continue
+                    existing_ids.add(first_ch.chunk_id)
+                    added_anchors.append(
+                        RetrievedChunk(
+                            chunk=first_ch,
+                            score=0.05,
+                            retrieval_source="graph_expansion",
+                            rank=None,
+                        )
+                    )
+                if added_anchors:
+                    chunks = (added_anchors + chunks)[:max_context_chunks]
+                    for idx, item in enumerate(chunks, start=1):
+                        item.rank = idx
+                    inspected = sorted({rc.chunk.file_path for rc in chunks})
+
                 if chunks:
                     imports = toolkit.list_imports(chunks[0].chunk.file_path)
                     for imp in imports[:10]:
@@ -349,6 +524,8 @@ def build_investigation_graph(
             {"relationship_count": len(rel_lines), "tool_calls_used": toolkit.calls_used},
         )
         return {
+            "retrieved_chunks": chunks,
+            "inspected_files": inspected,
             "related_symbols": sorted(set(related_symbols))[:20],
             "relationships_summary": summary_text,
             "tool_calls_used": toolkit.calls_used,
@@ -359,6 +536,7 @@ def build_investigation_graph(
         started = time.perf_counter()
         chunks = state.get("retrieved_chunks", [])
         question = state["question"]
+        q_raw_words = set(_RAW_WORD_RE.findall(question.lower()))
         q_tokens = [t for t in tokenize_code_text(question) if t not in _QUERY_STOP]
 
         combined_corpus = " ".join(
@@ -367,26 +545,42 @@ def build_investigation_graph(
         )
         if state.get("relationships_summary"):
             combined_corpus += " " + state["relationships_summary"]
-        corpus_tokens = set(tokenize_code_text(combined_corpus))
+        corpus_tokens = set(tokenize_code_text(combined_corpus)) | set(
+            _RAW_WORD_RE.findall(combined_corpus.lower())
+        )
 
         overlap = [t for t in q_tokens if t in corpus_tokens]
-        absent_tech = [t for t in q_tokens if t in _ABSENT_TECH_TERMS and t not in corpus_tokens]
+        absent_tech = [
+            t
+            for t in (set(q_tokens) | q_raw_words)
+            if t in _ABSENT_TECH_TERMS and t not in corpus_tokens
+        ]
 
         sufficient = False
         reason = "no_chunks"
+        retry_count = int(state.get("retry_count", 0))
+        unique_q = set(q_tokens)
         if not chunks:
             sufficient = False
             reason = "no_chunks_retrieved"
         elif absent_tech:
             sufficient = False
             reason = f"absent_entity:{','.join(sorted(set(absent_tech)))}"
-        elif state.get("query_type") == "overview" and len(chunks) >= 1:
+        elif state.get("query_type") in ("overview", "documentation") and len(chunks) >= 1:
             sufficient = True
             reason = "sufficient_overview_evidence"
+        elif not q_tokens and len(chunks) >= 1:
+            sufficient = True
+            reason = "sufficient_broad_evidence"
         elif q_tokens and len(overlap) == 0:
             sufficient = False
             reason = "zero_token_overlap"
-        elif q_tokens and (len(overlap) / len(set(q_tokens))) < 0.25 and len(overlap) < 2:
+        elif (
+            retry_count == 0
+            and len(unique_q) >= 4
+            and len(overlap) == 1
+            and (len(overlap) / len(unique_q)) < 0.20
+        ):
             sufficient = False
             reason = "weak_token_overlap"
         else:
@@ -461,6 +655,7 @@ def build_investigation_graph(
 
     def generate_answer(state: RepoSageState) -> dict[str, Any]:
         started = time.perf_counter()
+        limitations = list(state.get("limitations", []))
         prompt = build_evidence_prompt(
             question=state["question"],
             query_type=state.get("query_type", "code_search"),
@@ -468,18 +663,45 @@ def build_investigation_graph(
             max_chars=max_context_chars,
             relationships_summary=state.get("relationships_summary", ""),
         )
-        result = llm_provider.generate(
-            SYSTEM_INSTRUCTION,
-            prompt,
-            temperature=0.1,
-            timeout_s=llm_timeout_s,
-        )
+        try:
+            result = llm_provider.generate(
+                SYSTEM_INSTRUCTION,
+                prompt,
+                temperature=0.1,
+                timeout_s=llm_timeout_s,
+            )
+            step_summary = (
+                f"Generated response using {result.provider}/{result.model_id} ({len(result.text)} chars)."
+            )
+        except Exception as exc:
+            logger.warning(
+                "Primary LLM provider (%s) failed (%s); falling back to grounded local synthesizer.",
+                llm_provider.provider_name,
+                type(exc).__name__,
+            )
+            fallback = MockLLMProvider(
+                model_id="mock-grounded-fallback",
+                note="Live LLM was temporarily unavailable; generated with grounded local fallback.",
+            )
+            result = fallback.generate(
+                SYSTEM_INSTRUCTION,
+                prompt,
+                temperature=0.1,
+                timeout_s=llm_timeout_s,
+            )
+            limitations.append(
+                f"Live LLM provider was temporarily unavailable ({type(exc).__name__}); answered using grounded local fallback."
+            )
+            step_summary = (
+                f"Primary LLM failed ({type(exc).__name__}); generated fallback response using "
+                f"{result.provider}/{result.model_id} ({len(result.text)} chars)."
+            )
         steps = _emit_step(
             state.get("trace_steps", []),
             on_step,
             "7",
             "generate_answer",
-            f"Generated response using {result.provider}/{result.model_id} ({len(result.text)} chars).",
+            step_summary,
             started,
             {
                 "provider": result.provider,
@@ -489,6 +711,7 @@ def build_investigation_graph(
         )
         return {
             "answer": result.text,
+            "limitations": limitations,
             "model_provider": result.provider,
             "model_id": result.model_id,
             "token_usage": result.token_usage,
@@ -552,14 +775,16 @@ def build_investigation_graph(
             if stop_reason.startswith("absent_entity:"):
                 missing = stop_reason.split(":", 1)[1]
                 answer = (
-                    f"ABSTAIN: INSUFFICIENT_EVIDENCE: The indexed repository snapshot "
-                    f"({state['commit_sha'][:12]}) contains no evidence of `{missing}`."
+                    f"ABSTAIN: INSUFFICIENT_EVIDENCE: I checked this repository snapshot "
+                    f"({state['commit_sha'][:12]}) and couldn't find any mention or setup for `{missing}`. "
+                    "It doesn't appear to be used in this project."
                 )
             else:
                 answer = (
-                    "ABSTAIN: INSUFFICIENT_EVIDENCE: After searching the indexed repository "
-                    f"snapshot ({state['commit_sha'][:12]}) across {retry_count + 1} attempt(s), "
-                    "no sufficiently relevant source evidence was found to answer safely."
+                    "ABSTAIN: INSUFFICIENT_EVIDENCE: I searched this repository snapshot "
+                    f"({state['commit_sha'][:12]}) across {retry_count + 1} attempt(s), "
+                    "but couldn't find enough matching code or documentation to give you a reliable answer. "
+                    "Try asking about a specific file, feature, or function name."
                 )
             limitations.append(f"Stopped with reason: {stop_reason}.")
             if not state.get("model_provider"):

@@ -123,6 +123,55 @@ class RepoStructureOut(BaseModel):
     tree: list[TreeNode] = Field(default_factory=list)
 
 
+class GraphSymbolBrief(BaseModel):
+    name: str
+    qualified_name: str
+    symbol_type: str
+    start_line: int
+    end_line: int
+    signature: str = ""
+
+
+class GraphNodeOut(BaseModel):
+    id: str
+    label: str
+    kind: Literal["repo", "dir", "file", "route"]
+    path: str = ""
+    file_id: str | None = None
+    parent_id: str | None = None
+    language: str = ""
+    line_count: int = 0
+    size_bytes: int = 0
+    is_entry_point: bool = False
+    symbol_count: int = 0
+    symbols: list[GraphSymbolBrief] = Field(default_factory=list)
+    in_degree: int = 0
+    out_degree: int = 0
+
+
+class GraphEdgeOut(BaseModel):
+    id: str
+    source: str
+    target: str
+    type: Literal["CONTAINS", "IMPORTS", "CALLS", "REFERENCES", "TESTS", "ROUTE_HANDLES"]
+    source_symbol: str = ""
+    target_symbol: str = ""
+    line_number: int = 0
+    confidence: float = 1.0
+    extraction_method: str = "tree_sitter_ast"
+
+
+class RepoGraphOut(BaseModel):
+    repository_id: str
+    repository_name: str
+    commit_sha: str
+    total_nodes: int
+    total_edges: int
+    languages: dict[str, int] = Field(default_factory=dict)
+    nodes: list[GraphNodeOut] = Field(default_factory=list)
+    edges: list[GraphEdgeOut] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Parsed Entities (Files, Symbols, Chunks, Relationships)
 # ---------------------------------------------------------------------------

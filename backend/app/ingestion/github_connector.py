@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import base64
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -29,6 +30,7 @@ from app.ingestion.security import (
 )
 
 _GITHUB_API_BASE = "https://api.github.com"
+_GITHUB_RAW_BASE = "https://raw.githubusercontent.com"
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _MAX_SUBTREE_FETCHES = 60
 _MAX_SUBTREE_DEPTH = 12
@@ -37,31 +39,47 @@ _MAX_SUBTREE_DEPTH = 12
 class GitHubIngestionError(RuntimeError):
     """Raised when GitHub repository URL validation or API fetching fails."""
 
+    def __init__(self, message: str, *, status_code: int = 502) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def parse_github_url(url: str) -> tuple[str, str]:
     """Strictly validate ``https://github.com/<owner>/<repo>`` and return ``(owner, repo)``."""
     raw = url.strip()
     parsed = urlparse(raw)
     if parsed.scheme != "https":
-        raise GitHubIngestionError(f"Only https://github.com URLs are allowed: {url}")
+        raise GitHubIngestionError(
+            f"Only https://github.com URLs are allowed: {url}", status_code=400
+        )
     if parsed.netloc.lower() != "github.com":
-        raise GitHubIngestionError(f"URL host must be github.com: {url}")
+        raise GitHubIngestionError(f"URL host must be github.com: {url}", status_code=400)
     if parsed.query or parsed.fragment or parsed.params:
-        raise GitHubIngestionError(f"GitHub URL must not contain query or fragment: {url}")
+        raise GitHubIngestionError(
+            f"GitHub URL must not contain query or fragment: {url}", status_code=400
+        )
 
     segments = [seg for seg in parsed.path.split("/") if seg]
     if len(segments) != 2:
-        raise GitHubIngestionError(f"Expected https://github.com/<owner>/<repo>, got: {url}")
+        raise GitHubIngestionError(
+            f"Expected https://github.com/<owner>/<repo>, got: {url}", status_code=400
+        )
 
     owner, repo = segments
     if repo.endswith(".git"):
         repo = repo[:-4]
     if not owner or not repo:
-        raise GitHubIngestionError(f"Invalid GitHub owner/repo in URL: {url}")
+        raise GitHubIngestionError(
+            f"Invalid GitHub owner/repo in URL: {url}", status_code=400
+        )
     if not _SEGMENT_RE.match(owner) or not _SEGMENT_RE.match(repo):
-        raise GitHubIngestionError(f"Invalid characters in GitHub owner/repo: {url}")
+        raise GitHubIngestionError(
+            f"Invalid characters in GitHub owner/repo: {url}", status_code=400
+        )
     if owner in (".", "..") or repo in (".", ".."):
-        raise GitHubIngestionError(f"Invalid GitHub owner/repo segment: {url}")
+        raise GitHubIngestionError(
+            f"Invalid GitHub owner/repo segment: {url}", status_code=400
+        )
 
     return owner, repo
 
@@ -85,23 +103,28 @@ def _check_response(resp: httpx.Response, context: str) -> None:
     if resp.status_code == 429 or (resp.status_code == 403 and remaining == "0"):
         reset_note = f" (reset={reset_at})" if reset_at else ""
         raise GitHubIngestionError(
-            f"GitHub API rate limit exceeded while {context}{reset_note}."
+            f"GitHub API rate limit exceeded while {context}{reset_note}.",
+            status_code=429,
         )
     if resp.status_code == 401:
         raise GitHubIngestionError(
-            f"GitHub API authentication failed (401) while {context}."
+            f"GitHub API authentication failed (401) while {context}.",
+            status_code=401,
         )
     if resp.status_code == 403:
         raise GitHubIngestionError(
-            f"GitHub API access forbidden (403) while {context}."
+            f"GitHub API access forbidden (403) while {context}.",
+            status_code=403,
         )
     if resp.status_code == 404:
         raise GitHubIngestionError(
-            f"GitHub resource not found (404) while {context}."
+            f"GitHub resource not found (404) while {context}.",
+            status_code=404,
         )
     if resp.status_code >= 400:
         raise GitHubIngestionError(
-            f"GitHub API error ({resp.status_code}) while {context}."
+            f"GitHub API error ({resp.status_code}) while {context}.",
+            status_code=502,
         )
 
 
@@ -115,15 +138,85 @@ def _fetch_json(
     try:
         resp = client.get(url, headers=headers, params=params)
     except httpx.HTTPError as exc:
-        raise GitHubIngestionError(f"Network error while {context}: {exc.__class__.__name__}") from exc
+        raise GitHubIngestionError(
+            f"Network error while {context}: {exc.__class__.__name__}",
+            status_code=502,
+        ) from exc
     _check_response(resp, context)
     try:
         data = resp.json()
     except ValueError as exc:
-        raise GitHubIngestionError(f"Invalid JSON response while {context}.") from exc
+        raise GitHubIngestionError(
+            f"Invalid JSON response while {context}.",
+            status_code=502,
+        ) from exc
     if not isinstance(data, dict):
-        raise GitHubIngestionError(f"Unexpected JSON payload while {context}.")
+        raise GitHubIngestionError(
+            f"Unexpected JSON payload while {context}.",
+            status_code=502,
+        )
     return data
+
+
+def _fetch_blob_bytes(
+    client: httpx.Client,
+    owner: str,
+    repo: str,
+    commit_sha: str,
+    entry: dict[str, Any],
+    headers: dict[str, str],
+    use_raw: bool,
+) -> tuple[bytes | None, str | None]:
+    """Fetch raw file bytes via raw.githubusercontent.com (for public repos) or Git Blobs API."""
+    rel_path = str(entry.get("path", ""))
+
+    if use_raw:
+        quoted_path = quote(rel_path, safe="/")
+        raw_url = f"{_GITHUB_RAW_BASE}/{owner}/{repo}/{commit_sha}/{quoted_path}"
+        raw_headers = {"User-Agent": headers.get("User-Agent", "RepoSage/0.1.0")}
+        try:
+            resp = client.get(raw_url, headers=raw_headers)
+        except httpx.HTTPError as exc:
+            raise GitHubIngestionError(
+                f"Network error while fetching raw file {rel_path}: {exc.__class__.__name__}",
+                status_code=502,
+            ) from exc
+        if resp.status_code == 200:
+            return resp.content, None
+        if resp.status_code == 429:
+            raise GitHubIngestionError(
+                f"GitHub rate limit exceeded while fetching raw file {rel_path}.",
+                status_code=429,
+            )
+        if resp.status_code not in (403, 404):
+            raise GitHubIngestionError(
+                f"GitHub raw fetch error ({resp.status_code}) while fetching {rel_path}.",
+                status_code=502,
+            )
+        # Fall back to Git Blobs API if raw endpoint returned 403/404.
+
+    blob_sha = str(entry.get("sha") or "")
+    blob_url = str(
+        entry.get("url")
+        or f"{_GITHUB_API_BASE}/repos/{owner}/{repo}/git/blobs/{blob_sha}"
+    )
+    if not blob_sha and not entry.get("url"):
+        return None, "missing_blob_sha"
+
+    blob_data = _fetch_json(
+        client,
+        blob_url,
+        headers,
+        context=f"fetching blob for {rel_path}",
+    )
+    encoding = str(blob_data.get("encoding") or "")
+    raw_content_str = str(blob_data.get("content") or "")
+    if encoding == "base64":
+        try:
+            return base64.b64decode(raw_content_str.encode("ascii"), validate=False), None
+        except ValueError:
+            return None, "invalid_base64"
+    return raw_content_str.encode("utf-8"), None
 
 
 def _collect_tree_blobs(
@@ -213,6 +306,7 @@ def ingest_github_repository(
     settings: Settings,
     ref: str | None = None,
     http_client: httpx.Client | None = None,
+    prefer_raw_content: bool | None = None,
 ) -> IngestResult:
     """Ingest a GitHub repository read-only via the REST API with full security filtering."""
     owner, repo = parse_github_url(repo_url)
@@ -220,7 +314,11 @@ def ingest_github_repository(
     headers = _build_headers(settings)
 
     owns_client = http_client is None
-    client = http_client or httpx.Client(timeout=30.0, follow_redirects=True)
+    client = http_client or httpx.Client(
+        timeout=20.0,
+        follow_redirects=True,
+        limits=httpx.Limits(max_connections=8, max_keepalive_connections=6),
+    )
     try:
         repo_meta = _fetch_json(
             client,
@@ -228,7 +326,8 @@ def ingest_github_repository(
             headers,
             context=f"fetching metadata for {owner}/{repo}",
         )
-        target_ref = (ref or str(repo_meta.get("default_branch") or "main")).strip()
+        raw_ref = (ref or "").strip()
+        target_ref = raw_ref or str(repo_meta.get("default_branch") or "main").strip() or "main"
 
         commit_meta = _fetch_json(
             client,
@@ -238,7 +337,10 @@ def ingest_github_repository(
         )
         commit_sha = str(commit_meta.get("sha") or "").strip()
         if not commit_sha:
-            raise GitHubIngestionError(f"Could not resolve commit SHA for ref '{target_ref}'.")
+            raise GitHubIngestionError(
+                f"Could not resolve commit SHA for ref '{target_ref}'.",
+                status_code=502,
+            )
 
         tree_sha = commit_sha
         commit_obj = commit_meta.get("commit")
@@ -254,7 +356,8 @@ def ingest_github_repository(
         if tree_capped:
             skipped.append({"path": "<tree>", "reason": "subtree_traversal_capped"})
 
-        total_bytes = 0
+        candidates: list[dict[str, Any]] = []
+        estimated_total_bytes = 0
         for entry in sorted(blobs, key=lambda e: str(e.get("path", ""))):
             rel_path = str(entry.get("path", ""))
             if not is_safe_relative_posix_path(rel_path, settings.excluded_dirs):
@@ -270,7 +373,7 @@ def ingest_github_repository(
                 skipped.append({"path": rel_path, "reason": "disallowed_extension"})
                 continue
 
-            if len(files) >= settings.reposage_max_files:
+            if len(candidates) >= settings.reposage_max_files:
                 skipped.append({"path": rel_path, "reason": "max_files_exceeded"})
                 continue
 
@@ -279,35 +382,42 @@ def ingest_github_repository(
                 skipped.append({"path": rel_path, "reason": "file_too_large"})
                 continue
 
-            if total_bytes + reported_size > settings.reposage_max_total_bytes:
+            if estimated_total_bytes + reported_size > settings.reposage_max_total_bytes:
                 skipped.append({"path": rel_path, "reason": "max_total_bytes_exceeded"})
                 continue
 
-            blob_sha = str(entry.get("sha") or "")
-            blob_url = str(
-                entry.get("url")
-                or f"{_GITHUB_API_BASE}/repos/{owner}/{repo}/git/blobs/{blob_sha}"
-            )
-            if not blob_sha and not entry.get("url"):
+            if not str(entry.get("sha") or "") and not entry.get("url"):
                 skipped.append({"path": rel_path, "reason": "missing_blob_sha"})
                 continue
 
-            blob_data = _fetch_json(
-                client,
-                blob_url,
-                headers,
-                context=f"fetching blob for {rel_path}",
-            )
-            encoding = str(blob_data.get("encoding") or "")
-            raw_content_str = str(blob_data.get("content") or "")
-            if encoding == "base64":
-                try:
-                    raw_bytes = base64.b64decode(raw_content_str.encode("ascii"), validate=False)
-                except ValueError:
-                    skipped.append({"path": rel_path, "reason": "invalid_base64"})
-                    continue
-            else:
-                raw_bytes = raw_content_str.encode("utf-8")
+            candidates.append(entry)
+            estimated_total_bytes += reported_size
+
+        use_raw = (
+            prefer_raw_content
+            if prefer_raw_content is not None
+            else (http_client is None and not bool(repo_meta.get("private", False)))
+        )
+
+        def _fetch_one(item: dict[str, Any]) -> tuple[bytes | None, str | None]:
+            return _fetch_blob_bytes(client, owner, repo, commit_sha, item, headers, use_raw)
+
+        if owns_client and len(candidates) > 1:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                fetched_results = list(pool.map(_fetch_one, candidates))
+        else:
+            fetched_results = [_fetch_one(item) for item in candidates]
+
+        total_bytes = 0
+        for entry, (raw_bytes, skip_reason) in zip(candidates, fetched_results, strict=True):
+            rel_path = str(entry.get("path", ""))
+            if skip_reason is not None or raw_bytes is None:
+                skipped.append({"path": rel_path, "reason": skip_reason or "fetch_failed"})
+                continue
+
+            if len(files) >= settings.reposage_max_files:
+                skipped.append({"path": rel_path, "reason": "max_files_exceeded"})
+                continue
 
             actual_size = len(raw_bytes)
             if actual_size > settings.reposage_max_file_bytes:
@@ -322,6 +432,7 @@ def ingest_github_repository(
                 skipped.append({"path": rel_path, "reason": "binary_file"})
                 continue
 
+            path_obj = Path(rel_path)
             content = raw_bytes.decode("utf-8", errors="replace")
             line_count = len(content.splitlines()) if content else 0
             total_bytes += actual_size

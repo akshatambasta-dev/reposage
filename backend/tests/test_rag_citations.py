@@ -48,6 +48,7 @@ def test_citation_validator_accepts_valid_and_rejects_bad_ranges(tmp_path: Path)
 
     answer = (
         "Token comparison uses hmac.compare_digest in [app/auth.py:12-16]. "
+        "Grouped refs [app/auth.py:1-5, app/router.py:1-4]. "
         "Hallucinated file [app/does_not_exist.py:1-5]. "
         "Out of range lines [app/auth.py:1-999]. "
         "Unsafe traversal [../../etc/passwd:1-2]."
@@ -63,6 +64,10 @@ def test_citation_validator_accepts_valid_and_rejects_bad_ranges(tmp_path: Path)
     assert len(valid_auth) == 1
     assert valid_auth[0].verified is True
     assert valid_auth[0].chunk_id != ""
+    grouped_auth = [c for c in citations if c.file_path == "app/auth.py" and c.start_line == 1 and c.end_line == 5]
+    grouped_router = [c for c in citations if c.file_path == "app/router.py" and c.start_line == 1 and c.end_line == 4]
+    assert len(grouped_auth) == 1 and grouped_auth[0].verified is True
+    assert len(grouped_router) == 1 and grouped_router[0].verified is True
     missing = [c for c in citations if c.file_path == "app/does_not_exist.py"]
     assert len(missing) == 1 and missing[0].verified is False
     traversal = [c for c in citations if c.file_path == "../../etc/passwd"]
@@ -103,4 +108,63 @@ def test_prompt_wrapping_and_mock_llm_abstention(tmp_path: Path) -> None:
     assert detect_abstention(res_valid.text) is False
     assert "[app/router.py:" in res_valid.text
 
+    db.close()
+
+
+def test_gemini_provider_failover_on_503(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.llm.provider import GeminiLLMProvider
+
+    fake_key = "AQ.FAKE-SECRET-NEVER-LOG-12345"
+    seen_models: list[str] = []
+
+    class _FakeInteractions:
+        def create(self, **kwargs):
+            model = kwargs["model"]
+            seen_models.append(model)
+            if model == "gemini-4-hydrogen":
+                raise RuntimeError("503 service_unavailable: high demand")
+            return SimpleNamespace(
+                output_text="**Short Answer**\nSimple hello [app/router.py:1-5].",
+                usage=SimpleNamespace(input_tokens=10, output_tokens=8, total_tokens=18),
+            )
+
+    class _FakeClient:
+        interactions = _FakeInteractions()
+
+    provider = GeminiLLMProvider(
+        api_key=fake_key,
+        model_id="gemini-4-hydrogen",
+        fallback_models=("gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
+    )
+    monkeypatch.setattr(provider, "_get_client", lambda _timeout_s: _FakeClient())
+
+    result = provider.generate(SYSTEM_INSTRUCTION, "Say hello simply.")
+    assert seen_models == ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]
+    assert result.provider == "gemini"
+    assert result.model_id == "gemini-3.5-flash-lite"
+    assert "Simple hello" in result.text
+    assert result.token_usage == {"input_tokens": 10, "output_tokens": 8, "total_tokens": 18}
+    assert fake_key not in result.text
+
+
+def test_mock_llm_outputs_plain_english_without_chunk_header_boilerplate(tmp_path: Path) -> None:
+    db, snap = _index_demo(tmp_path)
+    chunks = db.get_chunks_for_snapshot(snap.id, file_path="app/router.py")
+    retrieved = [RetrievedChunk(chunk=c, score=0.9, retrieval_source="hybrid", rank=1) for c in chunks]
+
+    prompt = build_evidence_prompt(
+        question="What does this app do in simple words?",
+        query_type="overview",
+        chunks=retrieved,
+        max_chars=8000,
+    )
+    llm = MockLLMProvider()
+    res = llm.generate(SYSTEM_INSTRUCTION, prompt)
+    assert detect_abstention(res.text) is False
+    assert "**Short Answer**" in res.text
+    assert "**Where to Look**" in res.text
+    assert "# File:" not in res.text
+    assert "[app/router.py:" in res.text
     db.close()

@@ -39,6 +39,10 @@ def _make_client(tmp_path: Path, **settings_overrides: object) -> TestClient:
 
 def test_public_mode_health_blocks_local_and_requires_byok(tmp_path: Path) -> None:
     with _make_client(tmp_path, reposage_public_mode=True) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert root.json()["status"] == "ok"
+
         health = client.get("/api/health").json()
         assert health["public_mode"] is True
         assert health["byok_supported"] is True

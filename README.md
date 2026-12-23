@@ -103,11 +103,30 @@ The evaluation script writes reproducible JSON and Markdown reports to `evaluati
 
 ## Hosted Public Website Deployment
 
-For a public web deployment, host the static frontend on **Vercel** and the lightweight backend API on **Render**.
+For a **\$0/month** public web deployment with **no credit card required**, host the static frontend on **Vercel Hobby** and the backend Docker container on **Hugging Face Spaces** (2 vCPU, 16 GB RAM, sleeps only after 48h of zero traffic). A free-tier **Render** blueprint is also included as an alternative.
 
-### 1. Backend on Render (`render.yaml`)
+### 1. Backend on Hugging Face Spaces (Recommended \$0 Free)
 
-This repository includes a Render Blueprint in [`render.yaml`](render.yaml) that builds [`backend/Dockerfile.hosted`](backend/Dockerfile.hosted):
+1. Create a new Space on [huggingface.co/spaces](https://huggingface.co/spaces):
+   - **SDK:** Docker
+   - **Template:** Blank
+   - **Hardware:** CPU basic (Free)
+   - **Visibility:** Public
+2. Push RepoSage's lightweight backend image ([`backend/Dockerfile.hf`](backend/Dockerfile.hf), port `7860`, non-root UID `1000`, root `GET /` health check) using the included script:
+   ```powershell
+   .\scripts\push_hf_space.ps1 -SpaceRepo "<your-hf-username>/<your-space-name>"
+   ```
+   *(Enter your Hugging Face username and a **Write** access token when prompted.)*
+3. In your Space's **Settings → Variables and secrets**, optionally set:
+   - `REPOSAGE_CORS_ORIGINS` — your deployed Vercel frontend origin(s)
+   - `GEMINI_API_KEY` — optional server fallback key (leave empty for pure BYOK)
+   - `GITHUB_TOKEN` — optional read-only token for higher GitHub API limits (5,000 req/hr)
+   - `REPOSAGE_QDRANT_URL` and `REPOSAGE_QDRANT_API_KEY` — optional Qdrant Cloud free-tier persistence
+4. Copy your Space's direct URL (`https://<user>-<space>.hf.space`) and set it as `VITE_API_BASE_URL` in Vercel.
+
+### 2. Backend Alternative: Render Free (`render.yaml`)
+
+This repository also includes a Render Blueprint in [`render.yaml`](render.yaml) that builds [`backend/Dockerfile.hosted`](backend/Dockerfile.hosted):
 
 - **Lightweight image (512 MB–1 GB RAM friendly):** Excludes `sentence-transformers` and `torch`.
 - **$0 Free-tier defaults (`plan: free`):** Targets Render's Free plan with **no paid persistent disk** (ephemeral `/app/data` resets on container restart and spins down after ~15 minutes of inactivity). Uses zero-cost `hash` embeddings (`REPOSAGE_EMBEDDING_PROVIDER=hash`, `REPOSAGE_EMBEDDING_DIM=384`) by default; optionally switch to `REPOSAGE_EMBEDDING_PROVIDER=gemini` with `REPOSAGE_EMBEDDING_DIM=768` if you configure a server `GEMINI_API_KEY`.

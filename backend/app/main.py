@@ -146,6 +146,7 @@ def create_app(
             content={"detail": "Internal server error."},
         )
 
+    app_instance.include_router(health.root_router)
     app_instance.include_router(health.router)
     app_instance.include_router(repositories.router)
     app_instance.include_router(chat.router)

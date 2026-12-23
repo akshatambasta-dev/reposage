@@ -8,7 +8,19 @@ from fastapi import APIRouter, Request
 
 from app.models.schemas import HealthOut
 
+root_router = APIRouter(tags=["health"])
 router = APIRouter(prefix="/api", tags=["health"])
+
+
+@root_router.get("/")
+def root_status(request: Request) -> dict[str, str]:
+    settings = request.app.state.settings
+    return {
+        "app": settings.reposage_app_name,
+        "status": "ok",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
 
 
 @router.get("/health", response_model=HealthOut)

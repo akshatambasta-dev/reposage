@@ -72,12 +72,12 @@ export function CodeViewer({ target, file, loading, error }: CodeViewerProps) {
     highlightStart > 0;
 
   return (
-    <section className="code-viewer" aria-label="Evidence code viewer">
+    <section className="code-viewer" aria-label="Source viewer">
       <div className="code-header">
         <div className="code-header-path" title={file?.path ?? target?.filePath ?? ""}>
           <FileCode2 size={14} color="#38bdf8" style={{ flexShrink: 0 }} />
           <span className="truncate">
-            {file?.path ?? target?.filePath ?? "Evidence Viewer"}
+            {file?.path ?? target?.filePath ?? "Source"}
           </span>
         </div>
 
@@ -116,7 +116,7 @@ export function CodeViewer({ target, file, loading, error }: CodeViewerProps) {
       {loading ? (
         <div className="code-empty">
           <Loader2 size={20} className="spin" color="#38bdf8" />
-          <span>Loading snapshot file...</span>
+          <span>Loading file...</span>
         </div>
       ) : error ? (
         <div className="code-empty" style={{ color: "#fca5a5" }}>
@@ -127,11 +127,10 @@ export function CodeViewer({ target, file, loading, error }: CodeViewerProps) {
         <div className="code-empty">
           <FileCode2 size={28} color="#324154" />
           <div style={{ color: "var(--text-secondary)", fontWeight: 500 }}>
-            No source file open
+            No file selected
           </div>
           <span style={{ fontSize: 12 }}>
-            Select a file from the tree or click any citation chip in an answer to
-            jump directly to the exact snapshot lines.
+            Pick a file or click any source link to inspect code.
           </span>
         </div>
       ) : (

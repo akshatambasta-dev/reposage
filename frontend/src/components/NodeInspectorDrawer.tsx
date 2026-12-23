@@ -28,6 +28,35 @@ import { CodeViewer } from "./CodeViewer";
 
 type DrawerTab = "ask" | "links" | "source";
 
+function getTurnStatus(status: NonNullable<ConversationTurn["response"]>["status"]): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case "ok":
+      return { label: "Verified", className: "status-completed" };
+    case "partial":
+      return { label: "Partial", className: "status-partial" };
+    case "abstained":
+      return { label: "Not found", className: "status-partial" };
+    case "error":
+      return { label: "Error", className: "status-failed" };
+  }
+}
+
+function getComposerPlaceholder(kind: GraphNodeOut["kind"]): string {
+  switch (kind) {
+    case "file":
+      return "Ask about this file...";
+    case "dir":
+      return "Ask about this folder...";
+    case "route":
+      return "Ask about this route...";
+    default:
+      return "Ask about this repository...";
+  }
+}
+
 interface NodeInspectorDrawerProps {
   node: GraphNodeOut;
   graph: RepoGraphOut;
@@ -89,29 +118,29 @@ export function NodeInspectorDrawer({
     const target = node.kind === "file" ? node.path : node.label;
     if (node.kind === "repo") {
       return [
-        { short: "Architecture", full: "Explain the overall architecture and major modules of this repository." },
-        { short: "Request flow", full: "Trace the primary request execution flow across files." },
-        { short: "Error handling", full: "Where does this repository handle errors or fallback paths?" },
+        { short: "How is this structured?", full: "How is this repository structured and what are its main modules?" },
+        { short: "How do requests flow?", full: "Trace the main request flow across files." },
+        { short: "Where are errors handled?", full: "Where does this repository handle errors or fallbacks?" },
       ];
     }
     if (node.kind === "route") {
       return [
-        { short: "Trace route", full: `Trace what happens when ${target} is called.` },
-        { short: "Test coverage", full: `Which tests and validation checks cover ${target}?` },
-        { short: "Change impact", full: `What could break if I change the ${target} handler?` },
+        { short: "What calls this route?", full: `Trace what happens when ${target} is called.` },
+        { short: "What tests cover this?", full: `Which tests cover ${target}?` },
+        { short: "What breaks if this changes?", full: `What breaks if ${target} changes?` },
       ];
     }
     if (node.kind === "dir") {
       return [
-        { short: "Module role", full: `Explain the responsibility of the ${target} module.` },
-        { short: "Connections", full: `How does ${target} connect to the rest of the repository?` },
-        { short: "Tests & entry", full: `Which entry points and tests exist inside ${target}?` },
+        { short: "What does this folder do?", full: `What does the ${target} directory do?` },
+        { short: "What connects here?", full: `What connects to ${target}?` },
+        { short: "Which tests cover this?", full: `Which entry points and tests live in ${target}?` },
       ];
     }
     return [
-      { short: "Explain", full: `Explain what ${target} does and its key symbols.` },
-      { short: "Dependencies", full: `What calls or imports ${target}?` },
-      { short: "Change impact", full: `What might break if I modify ${target}?` },
+      { short: "What does this do?", full: `What does ${target} do and what are its main symbols?` },
+      { short: "What connects here?", full: `What imports or calls ${target}?` },
+      { short: "What breaks if this changes?", full: `What breaks if ${target} changes?` },
     ];
   }, [node]);
 
@@ -193,7 +222,7 @@ export function NodeInspectorDrawer({
           className="node-normal-link"
           onClick={onSwitchToNormal}
         >
-          <span>Normal view</span>
+          <span>Standard view</span>
           <ArrowUpRight size={12} />
         </button>
       </div>
@@ -202,8 +231,8 @@ export function NodeInspectorDrawer({
       <div className="node-drawer-tabs" role="tablist">
         {(
           [
-            ["ask", "Ask Web", MessageSquareCode],
-            ["links", "Symbols & Links", GitFork],
+            ["ask", "Ask", MessageSquareCode],
+            ["links", "Links", GitFork],
             ["source", "Source", Code2],
           ] as const
         ).map(([key, label, Icon]) => (
@@ -244,19 +273,20 @@ export function NodeInspectorDrawer({
                   title={p.full}
                   onClick={() => onAskQuestion(p.full)}
                 >
-                  {recentTurns.length > 0 ? p.short : p.full}
+                  {p.short}
                 </button>
               ))}
             </div>
 
             {recentTurns.length === 0 ? (
               <div className="drawer-empty-note">
-                Click any prompt above or ask a question below to run a bounded LangGraph investigation anchored on this snapshot.
+                Pick a question above or ask your own below. Answers cite exact lines from this snapshot.
               </div>
             ) : (
               <div className="drawer-turns">
                 {recentTurns.map((turn) => {
                   const res = turn.response;
+                  const statusInfo = res ? getTurnStatus(res.status) : null;
                   const traceOpen = expandedTraceIds.has(turn.id) || (turn.isStreaming && !res);
                   return (
                     <div key={turn.id} className="drawer-turn">
@@ -270,7 +300,9 @@ export function NodeInspectorDrawer({
                         >
                           {traceOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                           <span>
-                            {turn.isStreaming ? "Investigating..." : `${turn.steps.length} trace steps`}
+                            {turn.isStreaming
+                              ? "Investigating..."
+                              : `${turn.steps.length} ${turn.steps.length === 1 ? "step" : "steps"}`}
                           </span>
                           {res && <span className="mono-dim">{Math.round(res.latency_ms)} ms</span>}
                         </button>
@@ -284,6 +316,14 @@ export function NodeInspectorDrawer({
                               <span className="trace-row-text">{step.summary}</span>
                             </div>
                           ))}
+                          {res && (
+                            <div className="drawer-trace-row">
+                              <span className="trace-node-tag">meta</span>
+                              <span className="trace-row-text mono-dim">
+                                {turn.retrievalMode} · {res.stop_reason}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -294,15 +334,13 @@ export function NodeInspectorDrawer({
                         </div>
                       )}
 
-                      {res && (
+                      {res && statusInfo && (
                         <div className="drawer-answer-block">
                           <div className="drawer-answer-meta">
-                            <span
-                              className={`status-pill status-${res.status === "ok" ? "completed" : res.status === "abstained" ? "partial" : "failed"}`}
-                            >
-                              {res.status === "ok" ? "verified" : res.status}
+                            <span className={`status-pill ${statusInfo.className}`}>
+                              {statusInfo.label}
                             </span>
-                            <span className="mono-dim">{res.stop_reason}</span>
+                            <span className="mono-dim">{Math.round(res.latency_ms)} ms</span>
                           </div>
                           <div className="answer-markdown compact-md">
                             <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -310,27 +348,32 @@ export function NodeInspectorDrawer({
                             </ReactMarkdown>
                           </div>
                           {res.citations.length > 0 && (
-                            <div className="citation-list">
-                              {res.citations.map((cit, i) => (
-                                <button
-                                  key={`${cit.file_path}-${cit.start_line}-${i}`}
-                                  type="button"
-                                  className={`citation-chip ${cit.verified ? "is-verified" : "is-unverified"}`}
-                                  onClick={() => {
-                                    onClickCitation(cit);
-                                    setTab("source");
-                                  }}
-                                >
-                                  {cit.verified ? (
-                                    <CheckCircle2 size={11} />
-                                  ) : (
-                                    <AlertTriangle size={11} />
-                                  )}
-                                  <span>
-                                    {cit.file_path}:{cit.start_line}-{cit.end_line}
-                                  </span>
-                                </button>
-                              ))}
+                            <div className="drawer-section">
+                              <h4 className="drawer-section-title">
+                                Sources ({res.citations.length})
+                              </h4>
+                              <div className="citation-list">
+                                {res.citations.map((cit, i) => (
+                                  <button
+                                    key={`${cit.file_path}-${cit.start_line}-${i}`}
+                                    type="button"
+                                    className={`citation-chip ${cit.verified ? "is-verified" : "is-unverified"}`}
+                                    onClick={() => {
+                                      onClickCitation(cit);
+                                      setTab("source");
+                                    }}
+                                  >
+                                    {cit.verified ? (
+                                      <CheckCircle2 size={11} />
+                                    ) : (
+                                      <AlertTriangle size={11} />
+                                    )}
+                                    <span>
+                                      {cit.file_path}:{cit.start_line}-{cit.end_line}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -371,9 +414,9 @@ export function NodeInspectorDrawer({
             )}
 
             <section className="drawer-section">
-              <h4 className="drawer-section-title">Incoming strands ({incoming.length})</h4>
+              <h4 className="drawer-section-title">Incoming ({incoming.length})</h4>
               {incoming.length === 0 ? (
-                <p className="drawer-muted">No incoming cross-file strands resolved.</p>
+                <p className="drawer-muted">No incoming links.</p>
               ) : (
                 <div className="drawer-list">
                   {incoming.map((edge) => {
@@ -399,9 +442,9 @@ export function NodeInspectorDrawer({
             </section>
 
             <section className="drawer-section">
-              <h4 className="drawer-section-title">Outgoing strands ({outgoing.length})</h4>
+              <h4 className="drawer-section-title">Outgoing ({outgoing.length})</h4>
               {outgoing.length === 0 ? (
-                <p className="drawer-muted">No outgoing cross-file strands resolved.</p>
+                <p className="drawer-muted">No outgoing links.</p>
               ) : (
                 <div className="drawer-list">
                   {outgoing.map((edge) => {
@@ -466,7 +509,7 @@ export function NodeInspectorDrawer({
           type="text"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder={`Ask about ${node.label}...`}
+          placeholder={getComposerPlaceholder(node.kind)}
           disabled={isStreaming}
         />
         {isStreaming ? (
@@ -474,7 +517,7 @@ export function NodeInspectorDrawer({
             type="button"
             className="btn btn-stop"
             onClick={onStopStream}
-            aria-label="Stop stream"
+            aria-label="Stop"
           >
             <Square size={12} />
           </button>
@@ -483,7 +526,7 @@ export function NodeInspectorDrawer({
             type="submit"
             className="btn btn-chrome btn-icon-send"
             disabled={!question.trim()}
-            aria-label="Send question"
+            aria-label="Send"
           >
             <Send size={13} />
           </button>

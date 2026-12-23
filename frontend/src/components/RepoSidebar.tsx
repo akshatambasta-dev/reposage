@@ -46,7 +46,7 @@ function formatStatusLabel(status: RepoDisplayStatus): string {
 }
 
 function shortSha(sha?: string | null): string {
-  if (!sha) return "unindexed";
+  if (!sha) return "not indexed";
   return sha.slice(0, 8);
 }
 
@@ -89,8 +89,8 @@ export function RepoSidebar({
     if (!trimmed) {
       setFormError(
         sourceType === "local"
-          ? "Please enter an absolute or workspace-relative local directory path."
-          : "Please enter a GitHub repository URL.",
+          ? "Enter a local folder path (e.g. C:/projects/my-app)."
+          : "Enter a GitHub repository URL.",
       );
       return;
     }
@@ -135,14 +135,14 @@ export function RepoSidebar({
         {repositories.length === 0 ? (
           <div className="empty-state-box" style={{ padding: "18px 10px" }}>
             <FolderGit2 size={20} />
-            <span style={{ fontSize: 12 }}>No repositories connected.</span>
+            <span style={{ fontSize: 12 }}>No repositories yet</span>
             <button
               type="button"
               className="btn btn-sm"
               onClick={handleOpenModal}
             >
               <Plus size={12} />
-              Connect Repository
+              Add repo
             </button>
           </div>
         ) : (
@@ -185,25 +185,13 @@ export function RepoSidebar({
                   {repo.path_or_url}
                 </div>
 
-                <div className="repo-counts">
-                  <div className="repo-count-item">
-                    <span className="repo-count-val">{snap?.file_count ?? 0}</span>
-                    <span className="repo-count-label">Files</span>
-                  </div>
-                  <div className="repo-count-item">
-                    <span className="repo-count-val">{snap?.symbol_count ?? 0}</span>
-                    <span className="repo-count-label">Syms</span>
-                  </div>
-                  <div className="repo-count-item">
-                    <span className="repo-count-val">{snap?.chunk_count ?? 0}</span>
-                    <span className="repo-count-label">Chunks</span>
-                  </div>
-                  <div className="repo-count-item">
-                    <span className="repo-count-val">
-                      {snap?.relationship_count ?? 0}
-                    </span>
-                    <span className="repo-count-label">Edges</span>
-                  </div>
+                <div
+                  className="repo-meta-line"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {snap
+                    ? `${snap.file_count} files · ${snap.symbol_count} symbols`
+                    : "Not indexed yet"}
                 </div>
 
                 <div className="repo-card-actions">
@@ -220,10 +208,10 @@ export function RepoSidebar({
                       e.stopPropagation();
                       void onIndexRepo(repo.id, true);
                     }}
-                    title="Re-index repository snapshot"
+                    title="Sync repository snapshot"
                   >
                     <RefreshCw size={11} className={isIndexing ? "spin" : ""} />
-                    {isIndexing ? "Indexing" : snap ? "Re-Index" : "Index"}
+                    {isIndexing ? "Syncing" : snap ? "Sync" : "Index"}
                   </button>
                 </div>
               </div>
@@ -254,7 +242,7 @@ export function RepoSidebar({
             {structureLoading ? (
               <div className="empty-state-box" style={{ padding: "20px 10px" }}>
                 <RefreshCw size={15} className="spin" />
-                <span style={{ fontSize: 11.5 }}>Loading snapshot tree...</span>
+                <span style={{ fontSize: 11.5 }}>Loading files...</span>
               </div>
             ) : (
               <FileTree
@@ -282,7 +270,7 @@ export function RepoSidebar({
           <div className="modal-card">
             <div className="modal-header">
               <div className="modal-title" id="connect-repo-title">
-                Connect Repository
+                Add repository
               </div>
               <button
                 type="button"
@@ -309,7 +297,7 @@ export function RepoSidebar({
                     }}
                   >
                     <FolderOpen size={13} />
-                    Local Path
+                    Local folder
                   </button>
                   <button
                     type="button"
@@ -322,13 +310,13 @@ export function RepoSidebar({
                     }}
                   >
                     <GitBranch size={13} />
-                    GitHub URL
+                    GitHub
                   </button>
                 </div>
 
                 <label className="field-label">
                   <span>
-                    {sourceType === "local" ? "Local Directory Path" : "GitHub Repository URL"}
+                    {sourceType === "local" ? "Folder path" : "Repository URL"}
                   </span>
                   <input
                     className="input mono"
@@ -337,27 +325,27 @@ export function RepoSidebar({
                     onChange={(e) => setPathOrUrl(e.target.value)}
                     placeholder={
                       sourceType === "local"
-                        ? "e.g. ../sample_data/demo_repo"
-                        : "e.g. https://github.com/org/repo"
+                        ? "C:/projects/my-app"
+                        : "https://github.com/org/repo"
                     }
                     autoFocus
                   />
                 </label>
 
                 <label className="field-label">
-                  <span>Display Name (optional)</span>
+                  <span>Name (optional)</span>
                   <input
                     className="input"
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Defaults to folder or repository name"
+                    placeholder="Defaults to folder name"
                   />
                 </label>
 
                 {sourceType === "github" && (
                   <label className="field-label">
-                    <span>Default Branch (optional)</span>
+                    <span>Branch (optional)</span>
                     <input
                       className="input mono"
                       type="text"
@@ -375,8 +363,7 @@ export function RepoSidebar({
                 )}
 
                 <p className="muted" style={{ margin: 0, fontSize: 11.5 }}>
-                  Repositories are indexed strictly read-only. Secrets, lockfiles, and
-                  virtual environments are excluded automatically.
+                  Read-only. Secrets, lockfiles, and virtualenvs are skipped.
                 </p>
               </div>
 
@@ -395,7 +382,7 @@ export function RepoSidebar({
                   disabled={submitting}
                 >
                   {submitting && <RefreshCw size={12} className="spin" />}
-                  {submitting ? "Connecting..." : "Connect & Index"}
+                  {submitting ? "Adding..." : "Add & Index"}
                 </button>
               </div>
             </form>

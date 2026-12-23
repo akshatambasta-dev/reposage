@@ -4,21 +4,16 @@ import remarkGfm from "remark-gfm";
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Compass,
   Cpu,
-  GitFork,
   Loader2,
-  SearchCode,
   Send,
   ShieldAlert,
-  ShieldQuestion,
   Square,
   Trash2,
-  Workflow,
-  Bug,
 } from "lucide-react";
 import type {
   ChatResponse,
@@ -54,61 +49,30 @@ interface ChatPanelProps {
 }
 
 const RETRIEVAL_MODES: Array<{ value: RetrievalMode; label: string }> = [
-  { value: "hybrid_graph", label: "hybrid_graph" },
-  { value: "hybrid", label: "hybrid" },
-  { value: "dense", label: "dense" },
-  { value: "lexical", label: "lexical" },
+  { value: "hybrid_graph", label: "Smart + Graph" },
+  { value: "hybrid", label: "Hybrid" },
+  { value: "dense", label: "Semantic" },
+  { value: "lexical", label: "Exact Match" },
 ];
 
-const DEMO_PROMPTS = [
-  {
-    label: "Architecture Overview",
-    category: "overview",
-    icon: Compass,
-    warn: false,
-    prompt:
-      "Give me an architecture overview of this repository, including its main entry points and modules.",
-  },
-  {
-    label: "Code Search",
-    category: "code_search",
-    icon: SearchCode,
-    warn: false,
-    prompt: "Where is retry logic or backoff handling implemented in this codebase?",
-  },
-  {
-    label: "Execution Flow",
-    category: "execution_flow",
-    icon: Workflow,
-    warn: false,
-    prompt:
-      "Trace the execution flow when a user uploads or submits a request from the API route down to storage.",
-  },
-  {
-    label: "Cloud Fallback Debug",
-    category: "debugging",
-    icon: Bug,
-    warn: false,
-    prompt:
-      "Why might the cloud upload or primary storage path fall back to local storage, and where should I investigate?",
-  },
-  {
-    label: "Change Impact",
-    category: "impact",
-    icon: GitFork,
-    warn: false,
-    prompt:
-      "What files, functions, or tests would be impacted if we change the storage service interface?",
-  },
-  {
-    label: "Abstention Test",
-    category: "negative",
-    icon: ShieldQuestion,
-    warn: true,
-    prompt:
-      "Where is the GraphQL subscription resolver for real-time Kubernetes pod telemetry implemented?",
-  },
+const STARTER_PROMPTS = [
+  "What does this project do? Explain in simple words.",
+  "Trace the main request or execution flow.",
+  "Where are errors, retries, or edge cases handled?",
+  "Which files depend on the core module?",
 ];
+
+function formatModelLabel(provider?: string, modelId?: string): string | null {
+  const id = modelId?.trim();
+  const prov = provider?.trim();
+  if (id) {
+    if (prov && id.toLowerCase().startsWith(`${prov.toLowerCase()}/`)) {
+      return id.slice(prov.length + 1);
+    }
+    return id;
+  }
+  return prov || null;
+}
 
 function statusBadgeProps(status: ChatResponse["status"]): {
   label: string;
@@ -116,26 +80,39 @@ function statusBadgeProps(status: ChatResponse["status"]): {
 } {
   switch (status) {
     case "ok":
-      return { label: "verified", className: "status-ok" };
+      return { label: "Verified", className: "status-ok" };
     case "partial":
-      return { label: "partial", className: "status-partial" };
+      return { label: "Partial", className: "status-partial" };
     case "abstained":
-      return { label: "abstained", className: "status-abstained" };
+      return { label: "Not found", className: "status-abstained" };
     case "error":
-      return { label: "error", className: "status-error" };
+      return { label: "Error", className: "status-error" };
   }
+}
+
+interface TraceMeta {
+  queryType: string;
+  retrievalMode: string;
+  stopReason: string;
+  retryCount: number;
 }
 
 interface TraceAccordionProps {
   steps: TraceStep[];
   isStreaming: boolean;
   totalLatencyMs?: number;
+  meta?: TraceMeta;
 }
 
-function TraceAccordion({ steps, isStreaming, totalLatencyMs }: TraceAccordionProps) {
+function TraceAccordion({
+  steps,
+  isStreaming,
+  totalLatencyMs,
+  meta,
+}: TraceAccordionProps) {
   const [open, setOpen] = useState(true);
 
-  if (steps.length === 0 && !isStreaming) return null;
+  if (steps.length === 0 && !isStreaming && !meta) return null;
 
   const totalStepMs = steps.reduce((acc, s) => acc + (s.duration_ms || 0), 0);
   const displayMs = totalLatencyMs ?? totalStepMs;
@@ -155,10 +132,7 @@ function TraceAccordion({ steps, isStreaming, totalLatencyMs }: TraceAccordionPr
             <Activity size={12} color="#10b981" />
           )}
           <span>
-            Investigation Trace{" "}
-            <span className="muted">
-              ({steps.length} {steps.length === 1 ? "step" : "steps"})
-            </span>
+            Steps <span className="muted">({steps.length})</span>
           </span>
         </span>
         <span className="mono muted" style={{ fontSize: 10.5 }}>
@@ -168,6 +142,14 @@ function TraceAccordion({ steps, isStreaming, totalLatencyMs }: TraceAccordionPr
 
       {open && (
         <div className="trace-steps">
+          {meta && (
+            <div className="trace-meta-row">
+              <span>{meta.queryType}</span>
+              <span>mode: {meta.retrievalMode}</span>
+              <span>stop: {meta.stopReason}</span>
+              <span>retries: {meta.retryCount}</span>
+            </div>
+          )}
           {steps.map((step, idx) => (
             <div key={`${step.node}-${idx}`} className="trace-step-row">
               <span className="trace-node-badge">{step.node || step.step}</span>
@@ -178,9 +160,7 @@ function TraceAccordion({ steps, isStreaming, totalLatencyMs }: TraceAccordionPr
           {isStreaming && (
             <div className="trace-step-row" style={{ opacity: 0.72 }}>
               <span className="trace-node-badge">pending</span>
-              <span className="trace-step-summary">
-                Waiting for next investigation step...
-              </span>
+              <span className="trace-step-summary">Waiting for next step...</span>
               <Loader2 size={11} className="spin" color="#38bdf8" />
             </div>
           )}
@@ -226,12 +206,15 @@ export function ChatPanel({
     }
   };
 
+  const activeModeLabel =
+    RETRIEVAL_MODES.find((m) => m.value === retrievalMode)?.label ?? retrievalMode;
+
   return (
-    <section className="chat-panel" aria-label="Investigation chat panel">
+    <section className="chat-panel" aria-label="Chat panel">
       <div className="chat-header">
         <div className="chat-header-title">
           <Activity size={14} color="#10b981" />
-          <span>Investigation</span>
+          <span>Chat</span>
         </div>
 
         <div className="chat-controls">
@@ -254,7 +237,7 @@ export function ChatPanel({
           </label>
 
           <label className="control-group" htmlFor="topk-input">
-            <span>top_k</span>
+            <span>Sources</span>
             <input
               id="topk-input"
               type="number"
@@ -292,52 +275,44 @@ export function ChatPanel({
             <div className="empty-hero">
               <h2>
                 {repositoryName
-                  ? `Investigate ${repositoryName}`
-                  : "Connect & index a repository to begin"}
+                  ? `Ask about ${repositoryName}`
+                  : "Connect a repository"}
               </h2>
-              <p>
-                Every answer is grounded in exact snapshot lines via bounded LangGraph
-                investigation, hybrid retrieval, and citation verification.
-              </p>
+              <p>Every answer cites exact lines from the current snapshot.</p>
             </div>
 
             {!hasSnapshot && (
               <div className="callout callout-warning" style={{ margin: 0 }}>
                 <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
                 <span>
-                  Select an indexed repository (or click <strong>Index</strong> in the
-                  sidebar) before running an investigation.
+                  Select an indexed repository or click <strong>Index</strong> in the
+                  sidebar to start.
                 </span>
               </div>
             )}
 
-            <div className="prompt-grid">
-              {DEMO_PROMPTS.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.category}
-                    type="button"
-                    className="prompt-card"
-                    disabled={!hasSnapshot || isStreaming}
-                    onClick={() => onAsk(item.prompt)}
-                  >
-                    <span
-                      className={`prompt-card-tag ${item.warn ? "warn" : ""}`}
-                    >
-                      <Icon size={12} />
-                      {item.label}
-                    </span>
-                    <span className="prompt-card-text">{item.prompt}</span>
-                  </button>
-                );
-              })}
+            <div className="prompt-list">
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="prompt-row"
+                  disabled={!hasSnapshot || isStreaming}
+                  onClick={() => onAsk(prompt)}
+                >
+                  <span className="prompt-row-text">{prompt}</span>
+                  <ArrowRight size={14} className="prompt-row-arrow" />
+                </button>
+              ))}
             </div>
           </div>
         ) : (
           turns.map((turn) => {
             const resp = turn.response;
             const badge = resp ? statusBadgeProps(resp.status) : null;
+            const modelLabel = resp
+              ? formatModelLabel(resp.model_provider, resp.model_id)
+              : null;
             const steps = resp?.trace_steps?.length ? resp.trace_steps : turn.steps;
 
             return (
@@ -352,21 +327,10 @@ export function ChatPanel({
                         {resp.status === "abstained" && <ShieldAlert size={10} />}
                         {badge.label}
                       </span>
-                      <span className="meta-chip">{resp.query_type}</span>
-                      <span className="meta-chip">
-                        mode: {resp.retrieval_mode}
-                      </span>
-                      <span className="meta-chip">
-                        stop: {resp.stop_reason}
-                      </span>
-                      <span className="meta-chip">
-                        retries: {resp.retry_count}
-                      </span>
-                      {(resp.model_provider || resp.model_id) && (
+                      {modelLabel && (
                         <span className="meta-chip">
                           <Cpu size={10} />
-                          {resp.model_provider}
-                          {resp.model_id ? `/${resp.model_id}` : ""}
+                          {modelLabel}
                         </span>
                       )}
                       <span className="meta-chip" style={{ marginLeft: "auto" }}>
@@ -379,6 +343,16 @@ export function ChatPanel({
                     steps={steps}
                     isStreaming={turn.isStreaming}
                     totalLatencyMs={resp?.latency_ms}
+                    meta={
+                      resp
+                        ? {
+                            queryType: resp.query_type,
+                            retrievalMode: resp.retrieval_mode,
+                            stopReason: resp.stop_reason,
+                            retryCount: resp.retry_count,
+                          }
+                        : undefined
+                    }
                   />
 
                   {turn.error && (
@@ -409,9 +383,7 @@ export function ChatPanel({
                             style={{ flexShrink: 0, marginTop: 2 }}
                           />
                           <div>
-                            <strong style={{ fontSize: 11.5 }}>
-                              Limitations & Verification Notes
-                            </strong>
+                            <strong style={{ fontSize: 11.5 }}>Notes</strong>
                             <ul className="callout-list">
                               {resp.limitations.map((lim, i) => (
                                 <li key={i}>{lim}</li>
@@ -424,10 +396,7 @@ export function ChatPanel({
                       {resp.citations.length > 0 && (
                         <div className="citations-section">
                           <div className="citations-label">
-                            <span>Citations ({resp.citations.length})</span>
-                            <span className="muted" style={{ fontWeight: 400 }}>
-                              — click to inspect snapshot lines
-                            </span>
+                            <span>Sources ({resp.citations.length})</span>
                           </div>
                           <div className="citations-list">
                             {resp.citations.map((cit, idx) => (
@@ -479,8 +448,8 @@ export function ChatPanel({
             onKeyDown={handleKeyDown}
             placeholder={
               hasSnapshot
-                ? "Ask about architecture, execution flow, debugging hypotheses, or change impact..."
-                : "Index a repository first to ask questions..."
+                ? "Ask a question about this repository..."
+                : "Index a repository first..."
             }
             disabled={!hasSnapshot || isStreaming}
           />
@@ -507,9 +476,9 @@ export function ChatPanel({
           )}
         </form>
         <div className="composer-hint">
-          <span>Enter to submit · Shift+Enter for newline</span>
+          <span>Enter to send · Shift+Enter for new line</span>
           <span className="mono">
-            {retrievalMode} · top_k={topK}
+            {activeModeLabel} · {topK} sources
           </span>
         </div>
       </div>

@@ -578,13 +578,13 @@ export default function App() {
               className="topbar-action-btn"
               disabled={indexingRepoIds.has(selectedRepo.id)}
               onClick={() => void handleIndexRepo(selectedRepo.id, false)}
-              title="Re-index repository snapshot"
+              title="Sync repository snapshot"
             >
               <RefreshCw
                 size={12}
                 className={indexingRepoIds.has(selectedRepo.id) ? "spin" : ""}
               />
-              <span>Re-Index</span>
+              <span>Sync</span>
             </button>
           )}
 
@@ -593,10 +593,10 @@ export default function App() {
               type="button"
               className={`topbar-action-btn ${fluidEnabled ? "is-lit" : ""}`}
               onClick={() => setFluidEnabled((f) => !f)}
-              title={fluidEnabled ? "Disable ambient fluid backdrop" : "Enable ambient fluid backdrop"}
+              title={fluidEnabled ? "Disable ambient backdrop" : "Enable ambient backdrop"}
             >
               <Droplets size={12} />
-              <span>Fluid</span>
+              <span>Backdrop</span>
             </button>
           )}
 
@@ -605,10 +605,10 @@ export default function App() {
               type="button"
               className="topbar-action-btn"
               onClick={() => setMode("investigate")}
-              title="Connect or manage repositories in Normal mode"
+              title="Add or manage repositories"
             >
               <Plus size={12} />
-              <span>Repos</span>
+              <span>Add repo</span>
             </button>
           )}
 
@@ -616,10 +616,10 @@ export default function App() {
             <span className={`health-dot ${healthState}`} />
             <span>
               {healthOffline
-                ? "offline"
+                ? "Offline"
                 : health
-                  ? `${health.llm_provider}`
-                  : "connecting"}
+                  ? "Ready"
+                  : "Connecting"}
             </span>
           </div>
         </div>

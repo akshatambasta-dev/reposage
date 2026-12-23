@@ -123,15 +123,15 @@ function classifyTier(node: GraphNodeOut): "top" | "mid" | "bottom" {
 }
 
 function getRoleLabel(node: GraphNodeOut): string {
-  if (node.kind === "repo") return "Repository Hub";
-  if (node.kind === "dir") return "Module Directory";
-  if (node.kind === "route") return "API Route";
+  if (node.kind === "repo") return "Repository";
+  if (node.kind === "dir") return "Folder";
+  if (node.kind === "route") return "Route";
   const tier = classifyTier(node);
   if (tier === "bottom") {
-    return node.label.toLowerCase().endsWith(".md") ? "Documentation" : "Test Suite";
+    return node.label.toLowerCase().endsWith(".md") ? "Docs" : "Tests";
   }
-  if (tier === "top") return "Entry / Interface";
-  return "Core Module";
+  if (tier === "top") return "Entry";
+  return "Module";
 }
 
 function getBaseRadius(node: GraphNodeOut): number {
@@ -542,21 +542,21 @@ export function RepoWeb3D({
           </div>
           <h2>
             {!repository
-              ? "Map your first repository"
+              ? "No repository connected"
               : `${repository.name} is not indexed yet`}
           </h2>
           <p>
             {error
               ? error
               : !repository
-                ? "Connect a local directory or public GitHub URL to explore it as an animated 3D codebase web with colored dependency threads and citation-verified AI answers."
-                : "Run indexing to parse modules, symbols, and cross-file relationships into the 3D web."}
+                ? "Connect a local folder or public GitHub URL to map its files, links, and symbols."
+                : "Index this repository to map its files, symbols, and dependencies."}
           </p>
           <div className="web-empty-actions">
             {!repository ? (
               <button type="button" className="btn btn-chrome" onClick={onOpenConnect}>
                 <Plus size={15} strokeWidth={2} />
-                <span>Connect Repository</span>
+                <span>Connect repository</span>
               </button>
             ) : (
               <button
@@ -566,7 +566,7 @@ export function RepoWeb3D({
                 onClick={() => onIndexRepo(repository.id)}
               >
                 <RefreshCw size={14} className={isIndexing ? "spin" : ""} />
-                <span>{isIndexing ? "Indexing..." : "Index Repository"}</span>
+                <span>{isIndexing ? "Indexing..." : "Index repository"}</span>
               </button>
             )}
           </div>
@@ -590,11 +590,17 @@ export function RepoWeb3D({
 
   const tierLabels =
     formation === "layers"
-      ? [
-          { label: "ROUTES & ENTRY", pos: project3D({ x: -370, y: -195, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
-          { label: "CORE MODULES", pos: project3D({ x: -405, y: 4, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
-          { label: "TESTS & DOCS", pos: project3D({ x: -345, y: 198, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
-        ]
+      ? (
+          [
+            { label: "ENTRY & ROUTES", y: -188, radius: 305 },
+            { label: "MODULES", y: 0, radius: 325 },
+            { label: "TESTS & DOCS", y: 196, radius: 285 },
+          ] as const
+        ).map(({ label, y, radius }) => {
+          const anchor = project3D({ x: 0, y, z: 0 }, 0, cam.pitch, cam.distance);
+          const x = Math.max(-520, -(radius + 52) * anchor.scale);
+          return { label, pos: { ...anchor, x } };
+        })
       : [];
 
   const activeEdgeBadges: { id: string; x: number; y: number; label: string; color: string }[] = [];
@@ -610,8 +616,8 @@ export function RepoWeb3D({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Find file, route, or symbol..."
-            aria-label="Filter nodes on 3D codebase web"
+            placeholder="Find file or symbol..."
+            aria-label="Filter nodes"
           />
           {search && (
             <button
@@ -625,13 +631,13 @@ export function RepoWeb3D({
           )}
         </div>
 
-        <div data-liquid-card="web-lenses" className="web-filter-pills" role="group" aria-label="Concept lens">
+        <div data-liquid-card="web-lenses" className="web-filter-pills" role="group" aria-label="Relationship filter">
           {(
             [
-              ["all", "Full Web"],
-              ["flow", "Execution Flow"],
-              ["deps", "Dependencies"],
-              ["tests", "Test Map"],
+              ["all", "All"],
+              ["flow", "Flow"],
+              ["deps", "Imports"],
+              ["tests", "Tests"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -652,7 +658,7 @@ export function RepoWeb3D({
           ))}
         </div>
 
-        <div data-liquid-card="web-formations" className="web-formation-group" role="group" aria-label="3D formation">
+        <div data-liquid-card="web-formations" className="web-formation-group" role="group" aria-label="Layout">
           {(
             [
               ["layers", "Layers"],
@@ -680,8 +686,8 @@ export function RepoWeb3D({
             type="button"
             className="web-orbit-toggle"
             onClick={() => setAutoOrbit((o) => !o)}
-            title={autoOrbit ? "Pause 3D orbit" : "Resume 3D orbit"}
-            aria-label={autoOrbit ? "Pause 3D orbit" : "Resume 3D orbit"}
+            title={autoOrbit ? "Pause rotation" : "Resume rotation"}
+            aria-label={autoOrbit ? "Pause rotation" : "Resume rotation"}
           >
             {autoOrbit ? <Pause size={12} /> : <Play size={12} />}
           </button>
@@ -1015,7 +1021,7 @@ export function RepoWeb3D({
       {loading && (
         <div className="web-loading-pill">
           <RefreshCw size={13} className="spin" />
-          <span>Mapping 3D repository web...</span>
+          <span>Loading graph...</span>
         </div>
       )}
 
@@ -1040,7 +1046,7 @@ export function RepoWeb3D({
                 <em className="insight-key">Out:</em> {hoveredSummary.outgoing.join(", ")}
               </span>
             )}
-            <span className="insight-cta">Click to inspect &amp; ask</span>
+            <span className="insight-cta">Click to inspect</span>
           </div>
         </div>
       )}
@@ -1070,7 +1076,7 @@ export function RepoWeb3D({
 
       {/* Bottom-right 3D camera controls */}
       <div data-liquid-card="web-zoom" className="web-zoom-controls">
-        <span className="web-hint-pill">Drag to orbit · Click node</span>
+        <span className="web-hint-pill">Drag to rotate</span>
         <button
           type="button"
           className="web-zoom-btn"
@@ -1098,8 +1104,8 @@ export function RepoWeb3D({
           type="button"
           className="web-zoom-btn"
           onClick={resetCamera}
-          title="Reset 3D camera"
-          aria-label="Reset 3D camera"
+          title="Reset view"
+          aria-label="Reset view"
         >
           <Maximize2 size={13} />
         </button>

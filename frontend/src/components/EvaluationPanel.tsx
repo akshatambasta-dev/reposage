@@ -25,6 +25,13 @@ interface EvaluationPanelProps {
 
 const ALL_MODES: RetrievalMode[] = ["lexical", "dense", "hybrid", "hybrid_graph"];
 
+const MODE_LABELS: Record<RetrievalMode, string> = {
+  lexical: "Exact Match",
+  dense: "Semantic",
+  hybrid: "Hybrid",
+  hybrid_graph: "Smart + Graph",
+};
+
 const MODE_COLORS: Record<RetrievalMode, string> = {
   lexical: "#8a9bb0",
   dense: "#7dd3fc",
@@ -117,11 +124,11 @@ export function EvaluationPanel({
 
   const handleRun = async () => {
     if (!repoId) {
-      setError("Please select an indexed repository first.");
+      setError("Select an indexed repository first.");
       return;
     }
     if (selectedModes.length === 0) {
-      setError("Select at least one retrieval mode to evaluate.");
+      setError("Select at least one mode.");
       return;
     }
     setRunning(true);
@@ -137,7 +144,11 @@ export function EvaluationPanel({
       setResult(data);
       setExpandedFailures({});
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Evaluation benchmark failed.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Benchmark failed. Check the server logs and try again.",
+      );
     } finally {
       setRunning(false);
     }
@@ -194,7 +205,7 @@ export function EvaluationPanel({
           <div className="eval-card-header">
             <div className="eval-card-title">
               <BarChart3 size={15} color="#10b981" />
-              Retrieval & Answer Quality Benchmark
+              Retrieval Benchmarks
             </div>
             {loadingDatasets && (
               <span className="muted" style={{ fontSize: 11 }}>
@@ -205,7 +216,7 @@ export function EvaluationPanel({
 
           <div className="eval-controls-grid">
             <label className="field-label">
-              <span>Repository (indexed)</span>
+              <span>Repository</span>
               <select
                 className="select"
                 value={repoId}
@@ -221,7 +232,7 @@ export function EvaluationPanel({
             </label>
 
             <label className="field-label">
-              <span>Evaluation Dataset</span>
+              <span>Dataset</span>
               {datasets.length > 0 ? (
                 <select
                   className="select mono"
@@ -245,7 +256,7 @@ export function EvaluationPanel({
             </label>
 
             <label className="field-label">
-              <span>top_k</span>
+              <span>Top K</span>
               <input
                 type="number"
                 className="input mono"
@@ -271,7 +282,7 @@ export function EvaluationPanel({
               ) : (
                 <Play size={13} />
               )}
-              {running ? "Running..." : "Run Benchmark"}
+              {running ? "Running..." : "Run benchmark"}
             </button>
           </div>
 
@@ -289,7 +300,7 @@ export function EvaluationPanel({
                       checked={checked}
                       onChange={() => toggleMode(mode)}
                     />
-                    <span>{mode}</span>
+                    <span>{MODE_LABELS[mode]}</span>
                   </label>
                 );
               })}
@@ -301,7 +312,7 @@ export function EvaluationPanel({
                 checked={runAnswers}
                 onChange={(e) => setRunAnswers(e.target.checked)}
               />
-              <span>Evaluate generated answers & citations</span>
+              <span>Include answer &amp; citation checks</span>
             </label>
           </div>
 
@@ -328,9 +339,9 @@ export function EvaluationPanel({
                 No benchmark results yet
               </div>
               <span style={{ fontSize: 12, maxWidth: 460 }}>
-                Compare lexical (FTS5), dense (Qdrant), hybrid (RRF), and
-                hybrid_graph retrieval side by side on precision, recall, MRR,
-                citation validity, abstention accuracy, and latency.
+                Compare Exact Match, Semantic, Hybrid, and Smart + Graph retrieval
+                on precision, recall, MRR, citation validity, abstention accuracy,
+                and latency.
               </span>
             </div>
           </motion.div>
@@ -346,13 +357,13 @@ export function EvaluationPanel({
             >
               <div className="eval-card-header">
                 <div className="eval-card-title">
-                  <span>Side-by-Side Comparison</span>
+                  <span>Comparison</span>
                   <span className="sha-chip">
                     <GitCommitHorizontal size={11} />
                     {result.commit_sha.slice(0, 8)}
                   </span>
                   <span className="meta-chip">{result.dataset_name}</span>
-                  <span className="meta-chip">top_k={result.top_k}</span>
+                  <span className="meta-chip">Top K: {result.top_k}</span>
                 </div>
                 <div className="meta-chip">
                   {result.embedding_model} · {result.llm_provider}
@@ -370,9 +381,9 @@ export function EvaluationPanel({
                       <th>MRR</th>
                       <th>Citation Validity</th>
                       <th>Citation Coverage</th>
-                      <th>Abstention Acc</th>
-                      <th>P50 Latency</th>
-                      <th>P95 Latency</th>
+                      <th>Abstention Accuracy</th>
+                      <th>p50 Latency</th>
+                      <th>p95 Latency</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -380,7 +391,6 @@ export function EvaluationPanel({
                       <tr key={m.mode}>
                         <td>
                           <span
-                            className="mono"
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
@@ -392,7 +402,7 @@ export function EvaluationPanel({
                               className="lang-dot"
                               style={{ backgroundColor: MODE_COLORS[m.mode] }}
                             />
-                            {m.mode}
+                            {MODE_LABELS[m.mode]}
                           </span>
                         </td>
                         <td className="mono">{m.total_cases}</td>
@@ -442,7 +452,7 @@ export function EvaluationPanel({
               transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.04 }}
             >
               <div className="eval-card-header">
-                <div className="eval-card-title">Visual Metric Comparison</div>
+                <div className="eval-card-title">Metrics by mode</div>
               </div>
               <div className="bar-grid">
                 {barMetrics.map((metric) => (
@@ -457,7 +467,7 @@ export function EvaluationPanel({
                         : 0;
                       return (
                         <div key={m.mode} className="bar-row">
-                          <span className="secondary truncate">{m.mode}</span>
+                          <span className="secondary truncate">{MODE_LABELS[m.mode]}</span>
                           <div className="bar-track">
                             <div
                               className="bar-fill"
@@ -480,12 +490,12 @@ export function EvaluationPanel({
 
             <div data-liquid-card="eval-failures" className="eval-card liquid-card-surface">
               <div className="eval-card-header">
-                <div className="eval-card-title">Failure Breakdown</div>
+                <div className="eval-card-title">Failures</div>
               </div>
               {result.modes.every((m) => m.failures.length === 0) ? (
                 <div className="empty-state-box" style={{ padding: "20px 16px" }}>
                   <span style={{ color: "#34d399" }}>
-                    No failures recorded across any evaluated retrieval mode.
+                    No failures in any selected mode.
                   </span>
                 </div>
               ) : (
@@ -517,7 +527,7 @@ export function EvaluationPanel({
                             className="lang-dot"
                             style={{ backgroundColor: MODE_COLORS[m.mode] }}
                           />
-                          <span className="mono">{m.mode}</span>
+                          <span>{MODE_LABELS[m.mode]}</span>
                         </span>
                         <span
                           className={`status-pill ${

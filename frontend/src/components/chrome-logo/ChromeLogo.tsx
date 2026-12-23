@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createRenderer } from "./renderer";
 
 interface ChromeLogoProps {
@@ -7,6 +7,8 @@ interface ChromeLogoProps {
   onRevealComplete?: () => void;
   replayKey?: number;
 }
+
+const ORBIT_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
 /**
  * Renders the RepoSage liquid-chrome 3D web emblem using the WebGPU raymarched
@@ -21,14 +23,17 @@ export function ChromeLogo({
 }: ChromeLogoProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onRevealCompleteRef = useRef(onRevealComplete);
   const [fallbackMode, setFallbackMode] = useState(false);
   const [webglActive, setWebglActive] = useState(false);
   const gradId = useId().replace(/:/g, "");
 
   useEffect(() => {
+    onRevealCompleteRef.current = onRevealComplete;
+  }, [onRevealComplete]);
+
+  useEffect(() => {
     let active = true;
-    setFallbackMode(false);
-    setWebglActive(false);
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
@@ -36,7 +41,7 @@ export function ChromeLogo({
     const renderer = createRenderer({
       canvas,
       container,
-      onRevealComplete,
+      onRevealComplete: () => onRevealCompleteRef.current?.(),
     });
 
     renderer.ready
@@ -55,23 +60,26 @@ export function ChromeLogo({
       active = false;
       renderer.dispose();
     };
-  }, [onRevealComplete, replayKey]);
+  }, [replayKey]);
 
   // Ensure reveal callback still fires cleanly in SVG fallback mode
   useEffect(() => {
-    if (!fallbackMode || !onRevealComplete) return;
+    if (!fallbackMode) return;
     const reduced =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(onRevealComplete, reduced ? 200 : 1200);
+    const timer = window.setTimeout(
+      () => onRevealCompleteRef.current?.(),
+      reduced ? 200 : 1200,
+    );
     return () => window.clearTimeout(timer);
-  }, [fallbackMode, onRevealComplete, replayKey]);
+  }, [fallbackMode, replayKey]);
 
   return (
     <div
       ref={containerRef}
       className={`chrome-logo-stage ${className}`}
-      style={{ width: size, height: size }}
+      style={{ "--logo-size": `${size}px` } as CSSProperties}
     >
       {!fallbackMode && (
         <canvas
@@ -132,7 +140,7 @@ export function ChromeLogo({
           />
 
           {/* Six radial liquid filaments */}
-          {[0, 60, 120, 180, 240, 300].map((deg) => {
+          {ORBIT_ANGLES.map((deg, idx) => {
             const rad = ((deg - 90) * Math.PI) / 180;
             const x2 = 120 + Math.cos(rad) * 92;
             const y2 = 120 + Math.sin(rad) * 92;
@@ -146,6 +154,8 @@ export function ChromeLogo({
                 stroke={`url(#chrome-metal-${gradId})`}
                 strokeWidth="7.5"
                 strokeLinecap="round"
+                className="chrome-svg-filament"
+                style={{ "--idx": idx } as CSSProperties}
               />
             );
           })}
@@ -157,6 +167,7 @@ export function ChromeLogo({
             stroke={`url(#chrome-metal-${gradId})`}
             strokeWidth="12"
             strokeLinejoin="round"
+            className="chrome-svg-ring"
           />
 
           {/* Inner diamond core */}
@@ -165,10 +176,11 @@ export function ChromeLogo({
             fill={`url(#chrome-core-${gradId})`}
             stroke="#f0f7ff"
             strokeWidth="1.5"
+            className="chrome-svg-core"
           />
 
           {/* Outer orbital liquid chrome nodes */}
-          {[0, 60, 120, 180, 240, 300].map((deg) => {
+          {ORBIT_ANGLES.map((deg, idx) => {
             const rad = ((deg - 90) * Math.PI) / 180;
             const cx = 120 + Math.cos(rad) * 92;
             const cy = 120 + Math.sin(rad) * 92;
@@ -181,6 +193,8 @@ export function ChromeLogo({
                 fill={`url(#chrome-core-${gradId})`}
                 stroke={`url(#chrome-rim-${gradId})`}
                 strokeWidth="1.6"
+                className="chrome-svg-node"
+                style={{ "--idx": idx } as CSSProperties}
               />
             );
           })}

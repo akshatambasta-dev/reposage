@@ -870,9 +870,12 @@ class InvestigationRunner:
         request: ChatRequest,
         *,
         on_step: Callable[[TraceStep], None] | None = None,
+        llm_provider_override: LLMProvider | None = None,
+        owner_id: str | None = None,
     ) -> ChatResponse:
         started = time.perf_counter()
-        repo = self.db.get_repository(request.repository_id)
+        active_llm = llm_provider_override or self.llm_provider
+        repo = self.db.get_repository(request.repository_id, owner_id=owner_id)
         if repo is None:
             raise LookupError(f"Repository '{request.repository_id}' not found.")
 
@@ -904,7 +907,7 @@ class InvestigationRunner:
 
         compiled = build_investigation_graph(
             toolkit=toolkit,
-            llm_provider=self.llm_provider,
+            llm_provider=active_llm,
             citation_validator=self.citation_validator,
             max_context_chunks=self.settings.reposage_max_context_chunks,
             max_context_chars=self.settings.reposage_max_context_chars,
@@ -956,8 +959,8 @@ class InvestigationRunner:
             limitations=final_state.get("limitations", []),
             retry_count=int(final_state.get("retry_count", 0)),
             stop_reason=final_state.get("stop_reason", "sufficient_evidence"),
-            model_provider=final_state.get("model_provider", self.llm_provider.provider_name),
-            model_id=final_state.get("model_id", self.llm_provider.model_id),
+            model_provider=final_state.get("model_provider", active_llm.provider_name),
+            model_id=final_state.get("model_id", active_llm.model_id),
             retrieval_mode=request.retrieval_mode,
             token_usage=final_state.get("token_usage", {}),
             latency_ms=latency_ms,
@@ -981,6 +984,7 @@ class InvestigationRunner:
 
         self.db.save_investigation(
             {
+                "owner_id": owner_id or "default",
                 "trace_id": response.trace_id,
                 "repository_id": response.repository_id,
                 "commit_sha": response.commit_sha,

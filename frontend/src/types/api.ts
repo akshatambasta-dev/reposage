@@ -33,6 +33,9 @@ export interface HealthOut {
   embedding_provider: string;
   embedding_model: string;
   timestamp: string;
+  public_mode?: boolean;
+  byok_supported?: boolean;
+  vector_store_mode?: string;
 }
 
 export interface RepositoryCreate {
@@ -76,6 +79,7 @@ export interface RepositoryOut {
 export interface IndexRequest {
   force_full?: boolean;
   ref?: string;
+  background?: boolean;
 }
 
 export interface IndexStatusOut {

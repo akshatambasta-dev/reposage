@@ -46,6 +46,9 @@ class HealthOut(BaseModel):
     gemini_key_configured: bool
     embedding_provider: str
     embedding_model: str
+    public_mode: bool = False
+    byok_supported: bool = True
+    vector_store_mode: str = "local"
     timestamp: datetime
 
 
@@ -95,6 +98,7 @@ class RepositoryOut(BaseModel):
 class IndexRequest(BaseModel):
     force_full: bool = False
     ref: str | None = None
+    background: bool = False
 
 
 class IndexStatusOut(BaseModel):

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
 from app.config.settings import Settings
 from app.database.db import Database
@@ -33,12 +34,18 @@ def _stable_id(*parts: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def _sanitize_error_message(exc: Exception, settings: Settings) -> str:
+def _sanitize_error_message(
+    exc: Exception,
+    settings: Settings,
+    extra_secrets: tuple[str, ...] = (),
+) -> str:
     msg = f"{exc.__class__.__name__}: {exc}"
     for secret in (
         settings.github_token.get_secret_value().strip(),
         settings.gemini_api_key.get_secret_value().strip(),
         settings.nvidia_api_key.get_secret_value().strip(),
+        settings.reposage_qdrant_api_key.get_secret_value().strip(),
+        *(s.strip() for s in extra_secrets),
     ):
         if secret and len(secret) >= 4:
             msg = msg.replace(secret, "[REDACTED]")
@@ -73,6 +80,66 @@ class RepositoryIndexer:
         self.embedding_dim = embedding_dim if embedding_dim is not None else settings.reposage_embedding_dim
         self.vector_writer = vector_writer
 
+    def enqueue_index(
+        self,
+        repository_id: str,
+        *,
+        force_full: bool = False,
+        ref: str | None = None,
+    ) -> tuple[SnapshotOut, bool]:
+        """Enqueue an indexing snapshot if none is currently queued or running."""
+        del force_full, ref
+        repo = self.db.get_repository(repository_id)
+        if repo is None:
+            raise ValueError(f"Repository not found: {repository_id}")
+
+        latest = self.db.get_latest_snapshot(repository_id)
+        if latest is not None and latest.status in ("queued", "running"):
+            return latest, False
+
+        snapshot_id = uuid.uuid4().hex[:20]
+        snapshot = self.db.create_snapshot(
+            snapshot_id=snapshot_id,
+            repository_id=repository_id,
+            commit_sha="pending",
+            parser_version=self.settings.parser_version,
+            embedding_model=self.embedding_model,
+            embedding_dim=self.embedding_dim,
+            index_schema_version=self.settings.index_schema_version,
+            status="queued",
+        )
+        return snapshot, True
+
+    def run_queued_index(
+        self,
+        snapshot_id: str,
+        repository_id: str,
+        *,
+        force_full: bool = False,
+        ref: str | None = None,
+        github_token_override: str | None = None,
+    ) -> SnapshotOut | None:
+        """Execute a previously queued snapshot without letting exceptions escape."""
+        clean_token = github_token_override.strip() if github_token_override else ""
+        extra_secrets: tuple[str, ...] = (clean_token,) if clean_token else ()
+        try:
+            return self.index_repository(
+                repository_id,
+                force_full=force_full,
+                ref=ref,
+                existing_snapshot_id=snapshot_id,
+                github_token_override=clean_token or None,
+            )
+        except Exception as exc:
+            self.db.update_snapshot_status(
+                snapshot_id,
+                "failed",
+                error_message=_sanitize_error_message(
+                    exc, self.settings, extra_secrets=extra_secrets
+                ),
+            )
+            return None
+
     def index_repository(
         self,
         repository_id: str,
@@ -80,51 +147,71 @@ class RepositoryIndexer:
         force_full: bool = False,
         ref: str | None = None,
         http_client: httpx.Client | None = None,
+        existing_snapshot_id: str | None = None,
+        github_token_override: str | None = None,
     ) -> SnapshotOut:
         """Index a registered repository into a new immutable snapshot."""
         repo = self.db.get_repository(repository_id)
         if repo is None:
             raise ValueError(f"Repository not found: {repository_id}")
 
+        clean_token = github_token_override.strip() if github_token_override else ""
+        active_settings = (
+            self.settings.model_copy(update={"github_token": SecretStr(clean_token)})
+            if clean_token
+            else self.settings
+        )
+        extra_secrets: tuple[str, ...] = (clean_token,) if clean_token else ()
+
         prev_snapshot: SnapshotOut | None = None
         if not force_full:
             candidate = self.db.get_latest_snapshot(repository_id, only_completed=True)
             if (
                 candidate is not None
-                and candidate.parser_version == self.settings.parser_version
+                and candidate.parser_version == active_settings.parser_version
                 and candidate.embedding_model == self.embedding_model
                 and candidate.embedding_dim == self.embedding_dim
-                and candidate.index_schema_version == self.settings.index_schema_version
+                and candidate.index_schema_version == active_settings.index_schema_version
             ):
                 prev_snapshot = candidate
 
-        ingest_result: IngestResult
-        if repo.source_type == "local":
-            ingest_result = ingest_local_repository(repository_id, repo.path_or_url, self.settings)
-        elif repo.source_type == "github":
-            ingest_result = ingest_github_repository(
-                repository_id,
-                repo.path_or_url,
-                self.settings,
-                ref=ref or repo.default_branch,
-                http_client=http_client,
-            )
-        else:
-            raise ValueError(f"Unsupported repository source_type: {repo.source_type}")
-
-        snapshot_id = uuid.uuid4().hex[:20]
-        self.db.create_snapshot(
-            snapshot_id=snapshot_id,
-            repository_id=repository_id,
-            commit_sha=ingest_result.commit_sha,
-            parser_version=self.settings.parser_version,
-            embedding_model=self.embedding_model,
-            embedding_dim=self.embedding_dim,
-            index_schema_version=self.settings.index_schema_version,
-            status="running",
-        )
-
+        snapshot_id: str | None = existing_snapshot_id
         try:
+            if existing_snapshot_id is not None:
+                self.db.update_snapshot_status(existing_snapshot_id, "running")
+
+            ingest_result: IngestResult
+            if repo.source_type == "local":
+                ingest_result = ingest_local_repository(
+                    repository_id, repo.path_or_url, active_settings
+                )
+            elif repo.source_type == "github":
+                ingest_result = ingest_github_repository(
+                    repository_id,
+                    repo.path_or_url,
+                    active_settings,
+                    ref=ref or repo.default_branch,
+                    http_client=http_client,
+                )
+            else:
+                raise ValueError(f"Unsupported repository source_type: {repo.source_type}")
+
+            if existing_snapshot_id is not None:
+                snapshot_id = existing_snapshot_id
+                self.db.update_snapshot_commit_sha(snapshot_id, ingest_result.commit_sha)
+            else:
+                snapshot_id = uuid.uuid4().hex[:20]
+                self.db.create_snapshot(
+                    snapshot_id=snapshot_id,
+                    repository_id=repository_id,
+                    commit_sha=ingest_result.commit_sha,
+                    parser_version=active_settings.parser_version,
+                    embedding_model=self.embedding_model,
+                    embedding_dim=self.embedding_dim,
+                    index_schema_version=active_settings.index_schema_version,
+                    status="running",
+                )
+
             prev_files_by_path: dict[str, FileRecordOut] = {}
             prev_symbols_by_file: dict[str, list[SymbolOut]] = defaultdict(list)
             prev_chunks_by_file: dict[str, list[CodeChunkOut]] = defaultdict(list)
@@ -239,7 +326,7 @@ class RepositoryIndexer:
                         language=discovered.language,
                         content=discovered.content,
                         symbols=parsed.symbols,
-                        max_chunk_lines=self.settings.reposage_max_chunk_lines,
+                        max_chunk_lines=active_settings.reposage_max_chunk_lines,
                     )
                     all_symbols.extend(parsed.symbols)
                     all_chunks.extend(chunks)
@@ -302,11 +389,14 @@ class RepositoryIndexer:
                 raise RuntimeError(f"Snapshot disappeared after indexing: {snapshot_id}")
             return snapshot
         except Exception as exc:
-            self.db.update_snapshot_status(
-                snapshot_id,
-                "failed",
-                error_message=_sanitize_error_message(exc, self.settings),
-            )
+            if snapshot_id is not None:
+                self.db.update_snapshot_status(
+                    snapshot_id,
+                    "failed",
+                    error_message=_sanitize_error_message(
+                        exc, active_settings, extra_secrets=extra_secrets
+                    ),
+                )
             raise
 
 

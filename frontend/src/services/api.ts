@@ -15,7 +15,98 @@ import type {
   TraceStep,
 } from "../types/api";
 
-const API_BASE = "/api";
+const API_ORIGIN =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(
+    /\/+$/,
+    "",
+  ) ?? "";
+const API_BASE = `${API_ORIGIN}/api`;
+
+const SESSION_ID_STORAGE_KEY = "reposage_session_id";
+const GEMINI_KEY_STORAGE_KEY = "reposage_gemini_api_key";
+const GITHUB_TOKEN_STORAGE_KEY = "reposage_github_token";
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{24}$/;
+const SESSION_ID_ALPHABET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+
+function safeGetStorage(key: string): string {
+  try {
+    return window.localStorage.getItem(key) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    if (value) {
+      window.localStorage.setItem(key, value);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+function generateSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    const compact = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+    if (SESSION_ID_PATTERN.test(compact)) return compact;
+  }
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += SESSION_ID_ALPHABET[bytes[i] % SESSION_ID_ALPHABET.length];
+  }
+  return out;
+}
+
+export function getSessionId(): string {
+  const existing = safeGetStorage(SESSION_ID_STORAGE_KEY);
+  if (SESSION_ID_PATTERN.test(existing)) return existing;
+  const created = generateSessionId();
+  safeSetStorage(SESSION_ID_STORAGE_KEY, created);
+  return created;
+}
+
+export function getStoredGeminiKey(): string {
+  return safeGetStorage(GEMINI_KEY_STORAGE_KEY).trim();
+}
+
+export function setStoredGeminiKey(key: string): void {
+  safeSetStorage(GEMINI_KEY_STORAGE_KEY, key.trim());
+}
+
+export function getStoredGitHubToken(): string {
+  return safeGetStorage(GITHUB_TOKEN_STORAGE_KEY).trim();
+}
+
+export function setStoredGitHubToken(token: string): void {
+  safeSetStorage(GITHUB_TOKEN_STORAGE_KEY, token.trim());
+}
+
+export function buildAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "X-RepoSage-Session": getSessionId(),
+  };
+  const geminiKey = getStoredGeminiKey();
+  if (geminiKey) {
+    headers["X-Gemini-API-Key"] = geminiKey;
+  }
+  const githubToken = getStoredGitHubToken();
+  if (githubToken) {
+    headers["X-GitHub-Token"] = githubToken;
+  }
+  return headers;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -62,6 +153,7 @@ async function requestJson<T>(
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...buildAuthHeaders(),
       ...(init?.headers ?? {}),
     },
   });
@@ -180,6 +272,7 @@ export async function streamChat(
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
+      ...buildAuthHeaders(),
     },
     body: JSON.stringify(request),
     signal,

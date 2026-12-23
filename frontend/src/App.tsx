@@ -5,13 +5,14 @@ import {
   BarChart3,
   Droplets,
   GitCommitHorizontal,
+  KeyRound,
   MessageSquareCode,
   Network,
   Plus,
   RefreshCw,
   X,
 } from "lucide-react";
-import { api, streamChat } from "./services/api";
+import { api, getStoredGeminiKey, streamChat } from "./services/api";
 import type {
   Citation,
   CodeTarget,
@@ -26,6 +27,7 @@ import type {
   TreeNode,
 } from "./types/api";
 import { BrandLogo } from "./components/BrandLogo";
+import { ApiKeyModal } from "./components/ApiKeyModal";
 import { LoadingScreen } from "./components/LoadingScreen";
 import { RepoWeb3D } from "./components/RepoWeb3D";
 import { NodeInspectorDrawer } from "./components/NodeInspectorDrawer";
@@ -56,6 +58,10 @@ export default function App() {
 
   const [health, setHealth] = useState<HealthOut | null>(null);
   const [healthOffline, setHealthOffline] = useState(false);
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  const [hasByokKey, setHasByokKey] = useState(() =>
+    Boolean(getStoredGeminiKey()),
+  );
 
   const [repositories, setRepositories] = useState<RepositoryOut[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null);
@@ -85,6 +91,16 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const streamAbortRef = useRef<AbortController | null>(null);
   const webWorkspaceRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(true);
+  const selectedRepoIdRef = useRef<string | null>(selectedRepoId);
+  selectedRepoIdRef.current = selectedRepoId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -214,26 +230,86 @@ export default function App() {
       });
       setBannerError(null);
       try {
-        await api.indexRepository(repoId, { force_full: forceFull });
+        const initialSnapshot = await api.indexRepository(repoId, {
+          force_full: forceFull,
+          background: true,
+        });
+
+        let finalStatus = initialSnapshot.status;
+        let finalError = initialSnapshot.error_message ?? null;
+
+        if (finalStatus === "queued" || finalStatus === "running") {
+          const maxPolls = 120;
+          const pollIntervalMs = 1200;
+          let settled = false;
+
+          for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+            await new Promise<void>((resolve) => {
+              window.setTimeout(resolve, pollIntervalMs);
+            });
+            if (!mountedRef.current) return;
+
+            const statusRes = await api.getRepositoryStatus(repoId);
+            if (!mountedRef.current) return;
+
+            const nextStatus = statusRes.latest_snapshot?.status ?? statusRes.status;
+            if (
+              nextStatus === "completed" ||
+              nextStatus === "partial" ||
+              nextStatus === "failed"
+            ) {
+              finalStatus = nextStatus;
+              finalError = statusRes.latest_snapshot?.error_message ?? null;
+              settled = true;
+              break;
+            }
+          }
+
+          if (!settled) {
+            if (mountedRef.current) {
+              await fetchRepositories();
+              setBannerError(
+                "Indexing is still running in the background. Check status again shortly.",
+              );
+            }
+            return;
+          }
+        }
+
+        if (!mountedRef.current) return;
         await fetchRepositories();
-        if (repoId === selectedRepoId) {
+
+        if (finalStatus === "failed") {
+          setBannerError(
+            finalError
+              ? `Indexing failed: ${finalError}`
+              : "Repository indexing failed.",
+          );
+          return;
+        }
+
+        if (repoId === selectedRepoIdRef.current) {
           await Promise.all([fetchStructure(repoId), fetchGraph(repoId)]);
         }
       } catch (err) {
-        setBannerError(
-          err instanceof Error
-            ? `Indexing failed: ${err.message}`
-            : "Repository indexing failed.",
-        );
+        if (mountedRef.current) {
+          setBannerError(
+            err instanceof Error
+              ? `Indexing failed: ${err.message}`
+              : "Repository indexing failed.",
+          );
+        }
       } finally {
-        setIndexingRepoIds((prev) => {
-          const next = new Set(prev);
-          next.delete(repoId);
-          return next;
-        });
+        if (mountedRef.current) {
+          setIndexingRepoIds((prev) => {
+            const next = new Set(prev);
+            next.delete(repoId);
+            return next;
+          });
+        }
       }
     },
-    [fetchRepositories, fetchStructure, fetchGraph, selectedRepoId],
+    [fetchRepositories, fetchStructure, fetchGraph],
   );
 
   const handleConnectRepo = async (payload: RepositoryCreate) => {
@@ -407,6 +483,10 @@ export default function App() {
     if (!selectedRepoId || isStreaming) return;
     setTurnsByRepo((prev) => ({ ...prev, [selectedRepoId]: [] }));
   };
+
+  const needsByokKey = Boolean(
+    health?.public_mode && !health.gemini_key_configured && !hasByokKey,
+  );
 
   const healthState = healthOffline
     ? "offline"
@@ -612,6 +692,21 @@ export default function App() {
             </button>
           )}
 
+          <button
+            type="button"
+            className="topbar-action-btn"
+            onClick={() => setApiKeyModalOpen(true)}
+            title="Configure browser-local Gemini API key and GitHub token"
+          >
+            <KeyRound size={12} />
+            <span>API key</span>
+            {(hasByokKey || needsByokKey) && (
+              <span
+                className={`key-status-dot ${hasByokKey ? "is-saved" : "is-needed"}`}
+              />
+            )}
+          </button>
+
           <div className="health-indicator" title={healthTooltip}>
             <span className={`health-dot ${healthState}`} />
             <span>
@@ -704,6 +799,7 @@ export default function App() {
               structure={structure}
               structureLoading={structureLoading}
               selectedFilePath={openFile?.path ?? codeTarget?.filePath ?? null}
+              publicMode={Boolean(health?.public_mode)}
               onSelectRepo={handleSelectRepo}
               onConnectRepo={handleConnectRepo}
               onIndexRepo={handleIndexRepo}
@@ -745,6 +841,17 @@ export default function App() {
           />
         </main>
       )}
+
+          <AnimatePresence>
+            {apiKeyModalOpen && (
+              <ApiKeyModal
+                publicMode={Boolean(health?.public_mode)}
+                serverKeyConfigured={Boolean(health?.gemini_key_configured)}
+                onClose={() => setApiKeyModalOpen(false)}
+                onKeysChanged={(saved) => setHasByokKey(saved)}
+              />
+            )}
+          </AnimatePresence>
         </div>
       </LayoutGroup>
     </MotionConfig>

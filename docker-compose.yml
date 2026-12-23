@@ -7,9 +7,15 @@ services:
     restart: unless-stopped
     environment:
       REPOSAGE_ENV: production
+      REPOSAGE_PUBLIC_MODE: ${REPOSAGE_PUBLIC_MODE:-false}
+      REPOSAGE_RATE_LIMIT_ENABLED: ${REPOSAGE_RATE_LIMIT_ENABLED:-true}
+      REPOSAGE_RATE_LIMIT_CHAT_PER_HOUR: ${REPOSAGE_RATE_LIMIT_CHAT_PER_HOUR:-30}
+      REPOSAGE_RATE_LIMIT_INDEX_PER_HOUR: ${REPOSAGE_RATE_LIMIT_INDEX_PER_HOUR:-15}
       REPOSAGE_DATA_DIR: /app/data
       REPOSAGE_DB_PATH: /app/data/reposage.db
       REPOSAGE_QDRANT_PATH: /app/data/qdrant_storage
+      REPOSAGE_QDRANT_URL: ${REPOSAGE_QDRANT_URL:-}
+      REPOSAGE_QDRANT_API_KEY: ${REPOSAGE_QDRANT_API_KEY:-}
       REPOSAGE_CORS_ORIGINS: ${REPOSAGE_CORS_ORIGINS:-http://localhost:5173,http://localhost:8080,http://127.0.0.1:8080}
       REPOSAGE_LLM_PROVIDER: ${REPOSAGE_LLM_PROVIDER:-gemini}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -19,6 +25,7 @@ services:
       REPOSAGE_OPENAI_MODEL: ${REPOSAGE_OPENAI_MODEL:-meta/llama-3.1-70b-instruct}
       REPOSAGE_EMBEDDING_PROVIDER: ${REPOSAGE_EMBEDDING_PROVIDER:-sentence_transformers}
       REPOSAGE_EMBEDDING_MODEL: ${REPOSAGE_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+      REPOSAGE_GEMINI_EMBEDDING_MODEL: ${REPOSAGE_GEMINI_EMBEDDING_MODEL:-gemini-embedding-001}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     volumes:
       - reposage_data:/app/data

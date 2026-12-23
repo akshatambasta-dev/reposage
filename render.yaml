@@ -1,0 +1,35 @@
+# Render Blueprint for RepoSage Backend API ($0 Free Tier — no paid disk)
+# Deploy the frontend separately on Vercel (root directory: frontend/).
+services:
+  - type: web
+    name: reposage-api
+    plan: free
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile.hosted
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: REPOSAGE_ENV
+        value: production
+      - key: REPOSAGE_PUBLIC_MODE
+        value: "true"
+      # Zero-cost default. Optional: set REPOSAGE_EMBEDDING_PROVIDER=gemini and
+      # REPOSAGE_EMBEDDING_DIM=768 if you configure a server GEMINI_API_KEY.
+      - key: REPOSAGE_EMBEDDING_PROVIDER
+        value: hash
+      - key: REPOSAGE_EMBEDDING_DIM
+        value: "384"
+      - key: REPOSAGE_GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: REPOSAGE_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: REPOSAGE_CORS_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: REPOSAGE_QDRANT_URL
+        sync: false
+      - key: REPOSAGE_QDRANT_API_KEY
+        sync: false

@@ -96,11 +96,20 @@ class Settings(BaseSettings):
     reposage_app_version: str = "0.1.0"
     reposage_env: str = "development"
     reposage_log_level: str = "INFO"
+    reposage_public_mode: bool = False
+
+    # Rate limiting
+    reposage_rate_limit_enabled: bool = True
+    reposage_rate_limit_chat_per_hour: int = Field(default=30, ge=1)
+    reposage_rate_limit_index_per_hour: int = Field(default=15, ge=1)
 
     # Storage paths
     reposage_data_dir: Path = Path("data")
     reposage_db_path: Path = Path("data/reposage.db")
     reposage_qdrant_path: str = "data/qdrant_storage"
+    reposage_qdrant_url: str = ""
+    reposage_qdrant_api_key: SecretStr = SecretStr("")
+    reposage_database_url: str = ""  # optional Postgres DSN placeholder for future scale
 
     # CORS
     reposage_cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
@@ -119,6 +128,7 @@ class Settings(BaseSettings):
     # Embedding provider config
     reposage_embedding_provider: str = "sentence_transformers"  # sentence_transformers | hash
     reposage_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    reposage_gemini_embedding_model: str = "gemini-embedding-001"
     reposage_embedding_dim: int = 384
 
     # GitHub optional read-only token
@@ -162,12 +172,21 @@ class Settings(BaseSettings):
     def has_github_token(self) -> bool:
         return bool(self.github_token.get_secret_value().strip())
 
+    @property
+    def has_qdrant_url(self) -> bool:
+        return bool(self.reposage_qdrant_url.strip())
+
+    @property
+    def has_qdrant_api_key(self) -> bool:
+        return bool(self.reposage_qdrant_api_key.get_secret_value().strip())
+
     def safe_summary(self) -> dict[str, object]:
         """Return non-secret settings summary safe for health endpoints and logs."""
         return {
             "app_name": self.reposage_app_name,
             "version": self.reposage_app_version,
             "env": self.reposage_env,
+            "public_mode": self.reposage_public_mode,
             "llm_provider": self.reposage_llm_provider,
             "llm_model": self.reposage_gemini_model
             if self.reposage_llm_provider == "gemini"
@@ -176,6 +195,8 @@ class Settings(BaseSettings):
             "embedding_provider": self.reposage_embedding_provider,
             "embedding_model": self.reposage_embedding_model,
             "github_token_configured": self.has_github_token,
+            "qdrant_url_configured": self.has_qdrant_url,
+            "database_backend": "postgres" if self.reposage_database_url.strip() else "sqlite",
             "parser_version": self.parser_version,
             "index_schema_version": self.index_schema_version,
         }

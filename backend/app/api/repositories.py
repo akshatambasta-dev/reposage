@@ -7,8 +7,13 @@ import uuid
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 
+from app.api.request_context import (
+    client_ip_from_request,
+    extract_byok_github_token,
+    resolve_owner_id,
+)
 from app.ingestion.github_connector import GitHubIngestionError, parse_github_url
 from app.ingestion.security import build_repo_structure_tree
 from app.models.schemas import (
@@ -47,15 +52,26 @@ def _row_to_file_content(row: dict[str, Any]) -> FileContentOut:
 
 @router.get("/repositories", response_model=list[RepositoryOut])
 def list_repositories(request: Request) -> list[RepositoryOut]:
-    return request.app.state.db.list_repositories()
+    owner_id = resolve_owner_id(request)
+    return request.app.state.db.list_repositories(owner_id=owner_id)
 
 
 @router.post("/repositories", response_model=RepositoryOut, status_code=201)
 def register_repository(payload: RepositoryCreate, request: Request) -> RepositoryOut:
     db = request.app.state.db
+    settings = request.app.state.settings
+    owner_id = resolve_owner_id(request)
     raw_target = payload.path_or_url.strip()
 
     if payload.source_type == "local":
+        if settings.reposage_public_mode:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Local folder indexing is disabled on this public deployment. "
+                    "Paste a public GitHub URL instead, or run RepoSage locally via Docker."
+                ),
+            )
         resolved = Path(raw_target).expanduser().resolve()
         if not resolved.exists() or not resolved.is_dir():
             raise HTTPException(
@@ -86,6 +102,7 @@ def register_repository(payload: RepositoryCreate, request: Request) -> Reposito
         path_or_url=path_or_url,
         default_branch=payload.default_branch,
         access_scope=access_scope,
+        owner_id=owner_id,
     )
 
 
@@ -93,17 +110,55 @@ def register_repository(payload: RepositoryCreate, request: Request) -> Reposito
 def index_repository(
     repo_id: str,
     request: Request,
+    background_tasks: BackgroundTasks,
+    response: Response,
     payload: IndexRequest | None = None,
 ) -> SnapshotOut:
     db = request.app.state.db
-    if db.get_repository(repo_id) is None:
+    settings = request.app.state.settings
+    owner_id = resolve_owner_id(request)
+    if db.get_repository(repo_id, owner_id=owner_id) is None:
         raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
+
+    if settings.reposage_rate_limit_enabled:
+        allowed, retry_after = request.app.state.rate_limiter.check(
+            "index",
+            client_ip_from_request(request),
+            limit=settings.reposage_rate_limit_index_per_hour,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Indexing rate limit exceeded. Try again in {retry_after} seconds.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+    gh_token = extract_byok_github_token(request)
     req = payload or IndexRequest()
     try:
+        if req.background:
+            snap, created = request.app.state.indexer.enqueue_index(
+                repo_id,
+                force_full=req.force_full,
+                ref=req.ref,
+            )
+            if created:
+                background_tasks.add_task(
+                    request.app.state.indexer.run_queued_index,
+                    snap.id,
+                    repo_id,
+                    force_full=req.force_full,
+                    ref=req.ref,
+                    github_token_override=gh_token,
+                )
+            response.status_code = 202
+            return snap
+
         return request.app.state.indexer.index_repository(
             repo_id,
             force_full=req.force_full,
             ref=req.ref,
+            github_token_override=gh_token,
         )
     except GitHubIngestionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -116,7 +171,8 @@ def index_repository(
 @router.get("/repositories/{repo_id}/status", response_model=IndexStatusOut)
 def get_repository_status(repo_id: str, request: Request) -> IndexStatusOut:
     db = request.app.state.db
-    if db.get_repository(repo_id) is None:
+    owner_id = resolve_owner_id(request)
+    if db.get_repository(repo_id, owner_id=owner_id) is None:
         raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
     latest = db.get_latest_snapshot(repo_id)
     if latest is None:
@@ -141,7 +197,8 @@ def get_repository_structure(
     commit_sha: str | None = Query(default=None),
 ) -> RepoStructureOut:
     db = request.app.state.db
-    if db.get_repository(repo_id) is None:
+    owner_id = resolve_owner_id(request)
+    if db.get_repository(repo_id, owner_id=owner_id) is None:
         raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
     snapshot = (
         db.get_snapshot_by_sha(repo_id, commit_sha)
@@ -256,7 +313,8 @@ def get_repository_graph(
     commit_sha: str | None = Query(default=None),
 ) -> RepoGraphOut:
     db = request.app.state.db
-    repo = db.get_repository(repo_id)
+    owner_id = resolve_owner_id(request)
+    repo = db.get_repository(repo_id, owner_id=owner_id)
     if repo is None:
         raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
 
@@ -464,7 +522,8 @@ def get_repository_graph(
 
 @router.get("/files/{file_id}", response_model=FileContentOut)
 def get_file_by_id(file_id: str, request: Request) -> FileContentOut:
-    row = request.app.state.db.get_file_by_id(file_id)
+    owner_id = resolve_owner_id(request)
+    row = request.app.state.db.get_file_by_id(file_id, owner_id=owner_id)
     if row is None:
         raise HTTPException(status_code=404, detail=f"File '{file_id}' not found.")
     return _row_to_file_content(row)
@@ -493,7 +552,8 @@ def get_repository_file_by_path(
     norm = _validate_rel_path(path)
 
     db = request.app.state.db
-    if db.get_repository(repo_id) is None:
+    owner_id = resolve_owner_id(request)
+    if db.get_repository(repo_id, owner_id=owner_id) is None:
         raise HTTPException(status_code=404, detail=f"Repository '{repo_id}' not found.")
 
     snapshot = (

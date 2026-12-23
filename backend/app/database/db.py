@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS repositories (
     path_or_url TEXT NOT NULL,
     default_branch TEXT,
     access_scope TEXT NOT NULL DEFAULT 'private_local',
+    owner_id TEXT NOT NULL DEFAULT 'default',
     created_at TEXT NOT NULL
 );
 
@@ -168,6 +169,7 @@ CREATE TABLE IF NOT EXISTS investigations (
     retrieval_mode TEXT NOT NULL DEFAULT 'hybrid_graph',
     token_usage_json TEXT NOT NULL DEFAULT '{}',
     latency_ms REAL NOT NULL DEFAULT 0.0,
+    owner_id TEXT NOT NULL DEFAULT 'default',
     created_at TEXT NOT NULL
 );
 
@@ -285,7 +287,35 @@ class Database:
             if self.db_path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode = WAL;")
             self._conn.executescript(SCHEMA_SQL)
+            self._migrate_schema()
             self._conn.commit()
+
+    def _migrate_schema(self) -> None:
+        """Apply additive migrations for existing SQLite databases."""
+        repo_cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(repositories)").fetchall()
+        }
+        if "owner_id" not in repo_cols:
+            self._conn.execute(
+                "ALTER TABLE repositories ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'"
+            )
+
+        inv_cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(investigations)").fetchall()
+        }
+        if "owner_id" not in inv_cols:
+            self._conn.execute(
+                "ALTER TABLE investigations ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default'"
+            )
+
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_repositories_owner ON repositories(owner_id)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_investigations_owner ON investigations(owner_id)"
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -312,15 +342,16 @@ class Database:
         path_or_url: str,
         default_branch: str | None = None,
         access_scope: str = "private_local",
+        owner_id: str = "default",
     ) -> RepositoryOut:
         created_at = utc_now_iso()
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO repositories (id, name, source_type, path_or_url, default_branch, access_scope, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO repositories (id, name, source_type, path_or_url, default_branch, access_scope, owner_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (repo_id, name, source_type, path_or_url, default_branch, access_scope, created_at),
+                (repo_id, name, source_type, path_or_url, default_branch, access_scope, owner_id, created_at),
             )
             self._conn.commit()
         return RepositoryOut(
@@ -334,11 +365,19 @@ class Database:
             latest_snapshot=None,
         )
 
-    def get_repository(self, repo_id: str) -> RepositoryOut | None:
+    def get_repository(
+        self, repo_id: str, *, owner_id: str | None = None
+    ) -> RepositoryOut | None:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM repositories WHERE id = ?", (repo_id,)
-            ).fetchone()
+            if owner_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM repositories WHERE id = ? AND owner_id = ?",
+                    (repo_id, owner_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM repositories WHERE id = ?", (repo_id,)
+                ).fetchone()
         if row is None:
             return None
         latest = self.get_latest_snapshot(repo_id)
@@ -353,11 +392,17 @@ class Database:
             latest_snapshot=latest,
         )
 
-    def list_repositories(self) -> list[RepositoryOut]:
+    def list_repositories(self, *, owner_id: str | None = None) -> list[RepositoryOut]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM repositories ORDER BY created_at DESC"
-            ).fetchall()
+            if owner_id is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM repositories WHERE owner_id = ? ORDER BY created_at DESC",
+                    (owner_id,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM repositories ORDER BY created_at DESC"
+                ).fetchall()
         result: list[RepositoryOut] = []
         for row in rows:
             latest = self.get_latest_snapshot(row["id"])
@@ -415,6 +460,14 @@ class Database:
             )
             self._conn.commit()
         return self.get_snapshot(snapshot_id)  # type: ignore[return-value]
+
+    def update_snapshot_commit_sha(self, snapshot_id: str, commit_sha: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE snapshots SET commit_sha = ? WHERE id = ?",
+                (commit_sha, snapshot_id),
+            )
+            self._conn.commit()
 
     def update_snapshot_status(
         self,
@@ -572,17 +625,31 @@ class Database:
             for r in rows
         ]
 
-    def get_file_by_id(self, file_id: str) -> dict[str, Any] | None:
+    def get_file_by_id(
+        self, file_id: str, *, owner_id: str | None = None
+    ) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT f.*, s.repository_id, s.commit_sha
-                FROM file_records f
-                JOIN snapshots s ON s.id = f.snapshot_id
-                WHERE f.id = ?
-                """,
-                (file_id,),
-            ).fetchone()
+            if owner_id is not None:
+                row = self._conn.execute(
+                    """
+                    SELECT f.*, s.repository_id, s.commit_sha
+                    FROM file_records f
+                    JOIN snapshots s ON s.id = f.snapshot_id
+                    JOIN repositories r ON r.id = s.repository_id
+                    WHERE f.id = ? AND r.owner_id = ?
+                    """,
+                    (file_id, owner_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    """
+                    SELECT f.*, s.repository_id, s.commit_sha
+                    FROM file_records f
+                    JOIN snapshots s ON s.id = f.snapshot_id
+                    WHERE f.id = ?
+                    """,
+                    (file_id,),
+                ).fetchone()
         return dict(row) if row else None
 
     def get_file_by_path(self, snapshot_id: str, path: str) -> dict[str, Any] | None:
@@ -959,8 +1026,8 @@ class Database:
                     trace_id, repository_id, commit_sha, question, query_type,
                     status, answer, citations_json, limitations_json, trace_steps_json,
                     retry_count, stop_reason, model_provider, model_id, retrieval_mode,
-                    token_usage_json, latency_ms, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    token_usage_json, latency_ms, owner_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data["trace_id"],
@@ -980,6 +1047,7 @@ class Database:
                     data.get("retrieval_mode", "hybrid_graph"),
                     json.dumps(data.get("token_usage", {})),
                     data.get("latency_ms", 0.0),
+                    data.get("owner_id") or "default",
                     data.get("created_at") or utc_now_iso(),
                 ),
             )
@@ -1008,11 +1076,19 @@ class Database:
                 )
             self._conn.commit()
 
-    def get_investigation(self, trace_id: str) -> dict[str, Any] | None:
+    def get_investigation(
+        self, trace_id: str, *, owner_id: str | None = None
+    ) -> dict[str, Any] | None:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM investigations WHERE trace_id = ?", (trace_id,)
-            ).fetchone()
+            if owner_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM investigations WHERE trace_id = ? AND owner_id = ?",
+                    (trace_id, owner_id),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM investigations WHERE trace_id = ?", (trace_id,)
+                ).fetchone()
         if not row:
             return None
         return {
@@ -1033,6 +1109,7 @@ class Database:
             "retrieval_mode": row["retrieval_mode"],
             "token_usage": json.loads(row["token_usage_json"]),
             "latency_ms": row["latency_ms"],
+            "owner_id": row["owner_id"],
             "created_at": row["created_at"],
         }
 

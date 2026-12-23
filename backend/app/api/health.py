@@ -31,5 +31,8 @@ def health_check(request: Request) -> HealthOut:
         gemini_key_configured=settings.has_gemini_key,
         embedding_provider=settings.reposage_embedding_provider,
         embedding_model=embedder.model_id,
+        public_mode=settings.reposage_public_mode,
+        byok_supported=True,
+        vector_store_mode=getattr(state.vector_store, "mode", "local"),
         timestamp=datetime.now(UTC),
     )

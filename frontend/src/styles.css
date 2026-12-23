@@ -3652,3 +3652,61 @@ body,
 .web-canvas-root {
   z-index: 1;
 }
+
+/* BYOK API Key modal & topbar indicator */
+.key-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.key-status-dot.is-saved {
+  background: var(--accent-emerald);
+}
+
+.key-status-dot.is-needed {
+  background: var(--accent-amber);
+}
+
+.key-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.key-input-wrap .input {
+  padding-right: 34px;
+}
+
+.key-reveal-btn {
+  position: absolute;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+}
+
+.key-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.key-link {
+  color: var(--accent-primary);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(124, 196, 250, 0.28);
+}
+
+.key-link:hover {
+  border-bottom-color: var(--accent-primary);
+}
+
+.key-actions-row {
+  align-items: center;
+  justify-content: space-between;
+}

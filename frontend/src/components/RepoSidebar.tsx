@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -27,6 +27,7 @@ interface RepoSidebarProps {
   structure: RepoStructureOut | null;
   structureLoading: boolean;
   selectedFilePath?: string | null;
+  publicMode?: boolean;
   onSelectRepo: (repoId: string) => void;
   onConnectRepo: (payload: RepositoryCreate) => Promise<void>;
   onIndexRepo: (repoId: string, forceFull?: boolean) => Promise<void>;
@@ -57,6 +58,7 @@ export function RepoSidebar({
   structure,
   structureLoading,
   selectedFilePath,
+  publicMode = false,
   onSelectRepo,
   onConnectRepo,
   onIndexRepo,
@@ -64,14 +66,23 @@ export function RepoSidebar({
 }: RepoSidebarProps) {
   const [treeOpen, setTreeOpen] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
-  const [sourceType, setSourceType] = useState<SourceType>("local");
+  const [sourceType, setSourceType] = useState<SourceType>(
+    publicMode ? "github" : "local",
+  );
   const [pathOrUrl, setPathOrUrl] = useState("");
   const [name, setName] = useState("");
   const [defaultBranch, setDefaultBranch] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (publicMode && sourceType === "local") {
+      setSourceType("github");
+    }
+  }, [publicMode, sourceType]);
+
   const resetForm = () => {
+    setSourceType(publicMode ? "github" : "local");
     setPathOrUrl("");
     setName("");
     setDefaultBranch("");
@@ -285,34 +296,40 @@ export function RepoSidebar({
 
             <form onSubmit={handleSubmit}>
               <div className="modal-body">
-                <div className="segmented-tabs" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sourceType === "local"}
-                    className={`segmented-tab ${sourceType === "local" ? "active" : ""}`}
-                    onClick={() => {
-                      setSourceType("local");
-                      setFormError(null);
-                    }}
-                  >
-                    <FolderOpen size={13} />
-                    Local folder
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={sourceType === "github"}
-                    className={`segmented-tab ${sourceType === "github" ? "active" : ""}`}
-                    onClick={() => {
-                      setSourceType("github");
-                      setFormError(null);
-                    }}
-                  >
-                    <GitBranch size={13} />
-                    GitHub
-                  </button>
-                </div>
+                {publicMode ? (
+                  <p className="key-hint" style={{ margin: 0 }}>
+                    Public mode indexes GitHub URLs only. Run RepoSage locally via Docker to inspect private folders.
+                  </p>
+                ) : (
+                  <div className="segmented-tabs" role="tablist">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sourceType === "local"}
+                      className={`segmented-tab ${sourceType === "local" ? "active" : ""}`}
+                      onClick={() => {
+                        setSourceType("local");
+                        setFormError(null);
+                      }}
+                    >
+                      <FolderOpen size={13} />
+                      Local folder
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={sourceType === "github"}
+                      className={`segmented-tab ${sourceType === "github" ? "active" : ""}`}
+                      onClick={() => {
+                        setSourceType("github");
+                        setFormError(null);
+                      }}
+                    >
+                      <GitBranch size={13} />
+                      GitHub
+                    </button>
+                  </div>
+                )}
 
                 <label className="field-label">
                   <span>

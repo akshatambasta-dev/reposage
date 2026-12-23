@@ -124,3 +124,16 @@ This log records the major engineering decisions in RepoSage, why each choice wa
   - Disable hidden SDK retries and add model failover in `GeminiLLMProvider` (`gemini-4-hydrogen` -> `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite`), plus a grounded local `MockLLMProvider` fallback in `workflow.py`.
   - Rewrite `SYSTEM_INSTRUCTION` and `MockLLMProvider` to answer in simplified, plain English (`Short Answer` / `How It Works` / `Where to Look`), strip synthetic chunk headers, resolve relative JS/TS/Python imports in `/graph`, match absent-tech checks against both raw lowercase words and camelCase tokens (catching `GraphQL`, `MongoDB`), pin explicitly named files and overview anchor files, and parse grouped bracket citations in `CitationValidator`.
 - **Trade-offs & Limits:** Failover adds ~1–2s when the primary model returns `503`, and `raw.githubusercontent.com` is only used for public repositories (private repositories remain on the authenticated Git Blobs REST API).
+
+---
+
+## ADR-012: Open-Source Release + Hosted Public Mode (BYOK, Async Indexing, Lightweight Gemini Embeddings & Session Isolation)
+- **Status:** Accepted
+- **Context:** Launching RepoSage as an open-source tool with a public hosted website requires protecting the operator's Gemini quota, avoiding HTTP request timeouts on long indexes, shrinking the Docker image below 1 GB RAM (removing heavy PyTorch/`sentence-transformers`), isolating anonymous visitors' repositories, and documenting local/Docker private-folder analysis.
+- **Decision:**
+  - License the repository under **MIT** (`LICENSE`) and ship both local/Docker (`docker-compose.yml`, `REPOSAGE_PUBLIC_MODE=false`) and hosted deployment blueprints (`backend/Dockerfile.hosted`, `render.yaml`, `frontend/vercel.json`).
+  - Support stateless **Bring Your Own Key (BYOK)** via `X-Gemini-API-Key` (and optional `X-GitHub-Token`) headers stored only in browser `localStorage`, never persisted in SQLite or logs, paired with a thread-safe sliding-window IP rate limiter (`429` + `Retry-After`).
+  - Add `owner_id` session tenant isolation (`X-RepoSage-Session` hashed to `sess_<sha256[:16]>`) across `repositories`, `file_records` lookups, and `investigations` with idempotent SQLite schema migration.
+  - Add non-blocking background indexing (`background=True` returning HTTP `202` + status polling + duplicate-enqueue guard).
+  - Add `GeminiEmbeddingProvider` (`gemini-embedding-001` with `RETRIEVAL_DOCUMENT`/`CODE_RETRIEVAL_QUERY` task types and L2 normalization below 3072 dims) and a `VectorStore` ABC with Qdrant Cloud URL support (`REPOSAGE_QDRANT_URL`).
+- **Trade-offs & Limits:** Anonymous session isolation keeps casual visitors separate without forcing login, but commercial multi-device private repos should still add GitHub OAuth + managed Postgres (`REPOSAGE_DATABASE_URL`) and Qdrant Cloud when scaling beyond a single instance.

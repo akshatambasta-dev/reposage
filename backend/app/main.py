@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import chat, evaluations, health, repositories
+from app.api.request_context import SlidingWindowRateLimiter
 from app.config.settings import Settings, get_settings
 from app.database.db import Database
 from app.evaluation.runner import EvaluationRunner
@@ -46,12 +47,17 @@ def create_app(
         db = Database(db_path)
 
         embedder = embedding_provider or create_embedding_provider(settings)
-        qdrant_path = (
-            qdrant_path_override
-            if qdrant_path_override is not None
-            else settings.reposage_qdrant_path
-        )
-        vector_store = QdrantVectorStore(embedder=embedder, path=qdrant_path)
+        if qdrant_path_override is not None:
+            qdrant_path = qdrant_path_override
+            vector_store = QdrantVectorStore(embedder=embedder, path=qdrant_path)
+        else:
+            qdrant_path = settings.reposage_qdrant_path
+            vector_store = QdrantVectorStore(
+                embedder=embedder,
+                path=qdrant_path,
+                url=(settings.reposage_qdrant_url.strip() or None),
+                api_key=(settings.reposage_qdrant_api_key.get_secret_value().strip() or None),
+            )
         llm = llm_provider or create_llm_provider(settings)
 
         indexer = RepositoryIndexer(
@@ -91,12 +97,18 @@ def create_app(
         app_instance.state.evaluation_runner = evaluation_runner
 
         logger.info(
-            "RepoSage started (llm=%s/%s, embedder=%s, qdrant=%s)",
+            "RepoSage started (llm=%s/%s, embedder=%s, qdrant=%s, vector_store_mode=%s, public_mode=%s)",
             llm.provider_name,
             llm.model_id,
             embedder.model_id,
             qdrant_path,
+            getattr(vector_store, "mode", "local"),
+            settings.reposage_public_mode,
         )
+        if settings.reposage_public_mode and not settings.has_gemini_key:
+            logger.info(
+                "RepoSage is running in public BYOK mode; users supply their own Gemini API key per request."
+            )
         try:
             yield
         finally:
@@ -109,13 +121,21 @@ def create_app(
         description="Read-only, evidence-grounded AI codebase investigation API.",
         lifespan=lifespan,
     )
+    app_instance.state.rate_limiter = SlidingWindowRateLimiter()
 
     app_instance.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins_list or ["*"],
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["*"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-RepoSage-Session",
+            "X-Gemini-API-Key",
+            "X-GitHub-Token",
+        ],
+        expose_headers=["Retry-After"],
     )
 
     @app_instance.exception_handler(Exception)

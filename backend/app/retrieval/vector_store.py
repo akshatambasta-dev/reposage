@@ -1,10 +1,11 @@
-"""Embedded Qdrant vector store wrapper with strict repository/commit metadata filtering."""
+"""Qdrant vector store wrapper (cloud, local, or in-memory) with strict repository/commit filtering."""
 
 from __future__ import annotations
 
 import logging
 import threading
 import uuid
+from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
@@ -36,24 +37,63 @@ def build_embedding_text(chunk: CodeChunkOut) -> str:
     return f"{chunk.file_path} {chunk.symbol_name} {chunk.symbol_type}\n{chunk.content}"
 
 
-class QdrantVectorStore:
-    """Local or in-memory Qdrant store enforcing (repository_id, commit_sha) isolation."""
+class VectorStore(ABC):
+    """Abstract interface for vector storage scoped to (repository_id, commit_sha)."""
+
+    mode: str
+
+    @abstractmethod
+    def upsert_chunks(self, chunks: list[CodeChunkOut]) -> int:
+        """Embed and upsert chunks. Returns count of upserted points."""
+
+    @abstractmethod
+    def search(
+        self,
+        query: str,
+        *,
+        repository_id: str,
+        commit_sha: str,
+        limit: int = 12,
+    ) -> list[tuple[str, float]]:
+        """Run similarity search strictly scoped to (repository_id, commit_sha)."""
+
+    @abstractmethod
+    def ping(self) -> bool:
+        """Return True if the vector store backend is reachable."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Close underlying client resources."""
+
+
+class QdrantVectorStore(VectorStore):
+    """Cloud, local, or in-memory Qdrant store enforcing (repository_id, commit_sha) isolation."""
 
     def __init__(
         self,
         *,
         embedder: EmbeddingProvider,
         path: str = "data/qdrant_storage",
+        url: str | None = None,
+        api_key: str | None = None,
         collection_name: str = COLLECTION_NAME,
     ) -> None:
         self.embedder = embedder
         self.path = path
+        self.url = url
         self.collection_name = collection_name
         self._lock = threading.RLock()
 
-        if path == ":memory:":
+        if url and url.strip():
+            self.mode = "cloud"
+            clean_url = url.strip()
+            clean_api_key = (api_key.strip() if api_key else None) or None
+            self._client = QdrantClient(url=clean_url, api_key=clean_api_key)
+        elif path == ":memory:":
+            self.mode = "memory"
             self._client = QdrantClient(location=":memory:")
         else:
+            self.mode = "local"
             Path(path).mkdir(parents=True, exist_ok=True)
             self._client = QdrantClient(path=path)
 
@@ -74,7 +114,9 @@ class QdrantVectorStore:
 
             # Validate dimension compatibility if collection already exists
             info = self._client.get_collection(self.collection_name)
-            vectors_cfg = info.config.params.vectors
+            config = getattr(info, "config", None)
+            params = getattr(config, "params", None)
+            vectors_cfg = getattr(params, "vectors", None)
             existing_size = getattr(vectors_cfg, "size", None)
             if isinstance(existing_size, int) and existing_size != self.embedder.dimension:
                 logger.warning(

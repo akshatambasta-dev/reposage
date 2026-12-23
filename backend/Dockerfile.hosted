@@ -1,0 +1,54 @@
+# Lightweight production Dockerfile for hosted deployments (512 MB-1 GB RAM friendly).
+# Uses Gemini embeddings instead of local sentence-transformers / PyTorch.
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    REPOSAGE_DATA_DIR=/app/data \
+    REPOSAGE_DB_PATH=/app/data/reposage.db \
+    REPOSAGE_QDRANT_PATH=/app/data/qdrant_storage \
+    REPOSAGE_EMBEDDING_PROVIDER=gemini \
+    REPOSAGE_EMBEDDING_DIM=768 \
+    REPOSAGE_GEMINI_EMBEDDING_MODEL=gemini-embedding-001 \
+    REPOSAGE_PUBLIC_MODE=true \
+    REPOSAGE_RATE_LIMIT_ENABLED=true
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /uvx /bin/
+
+# Copy pyproject.toml for reference, but install only lightweight runtime dependencies
+# (explicitly excluding sentence-transformers and torch for low-memory hosts).
+COPY pyproject.toml ./
+RUN uv pip install --system --no-cache \
+    "fastapi>=0.115.0" \
+    "uvicorn[standard]>=0.32.0" \
+    "pydantic>=2.7.0" \
+    "pydantic-settings>=2.6.0" \
+    "httpx>=0.27.0" \
+    "qdrant-client>=1.12.0" \
+    "tree-sitter>=0.23.0" \
+    "tree-sitter-python>=0.23.0" \
+    "tree-sitter-javascript>=0.23.0" \
+    "tree-sitter-typescript>=0.23.0" \
+    "langgraph>=0.2.50" \
+    "langchain-core>=0.3.20" \
+    "google-genai>=1.0.0"
+
+COPY app ./app
+
+RUN mkdir -p /app/data/qdrant_storage
+
+# Default port; hosted platforms override this via the PORT environment variable.
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD sh -c "curl -fsS http://127.0.0.1:${PORT:-8000}/api/health || exit 1"
+
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

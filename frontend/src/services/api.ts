@@ -25,27 +25,60 @@ const API_BASE = `${API_ORIGIN}/api`;
 const SESSION_ID_STORAGE_KEY = "reposage_session_id";
 const GEMINI_KEY_STORAGE_KEY = "reposage_gemini_api_key";
 const GITHUB_TOKEN_STORAGE_KEY = "reposage_github_token";
+const KEY_PERSIST_STORAGE_KEY = "reposage_persist_keys";
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{24}$/;
 const SESSION_ID_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 
-function safeGetStorage(key: string): string {
+function safeGetFrom(storage: Storage | undefined, key: string): string {
   try {
-    return window.localStorage.getItem(key) ?? "";
+    return storage?.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
 
-function safeSetStorage(key: string, value: string): void {
+function safeSetIn(storage: Storage | undefined, key: string, value: string): void {
   try {
+    if (!storage) return;
     if (value) {
-      window.localStorage.setItem(key, value);
+      storage.setItem(key, value);
     } else {
-      window.localStorage.removeItem(key);
+      storage.removeItem(key);
     }
   } catch {
     // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+function safeGetStorage(key: string): string {
+  return safeGetFrom(window.localStorage, key);
+}
+
+function safeSetStorage(key: string, value: string): void {
+  safeSetIn(window.localStorage, key, value);
+}
+
+function safeGetSecret(key: string): string {
+  return (
+    safeGetFrom(window.sessionStorage, key) ||
+    safeGetFrom(window.localStorage, key)
+  ).trim();
+}
+
+function safeSetSecret(key: string, value: string, persist: boolean): void {
+  const clean = value.trim();
+  if (!clean) {
+    safeSetIn(window.sessionStorage, key, "");
+    safeSetIn(window.localStorage, key, "");
+    return;
+  }
+  if (persist) {
+    safeSetIn(window.localStorage, key, clean);
+    safeSetIn(window.sessionStorage, key, "");
+  } else {
+    safeSetIn(window.sessionStorage, key, clean);
+    safeSetIn(window.localStorage, key, "");
   }
 }
 
@@ -77,20 +110,32 @@ export function getSessionId(): string {
   return created;
 }
 
-export function getStoredGeminiKey(): string {
-  return safeGetStorage(GEMINI_KEY_STORAGE_KEY).trim();
+export function isKeyPersistenceEnabled(): boolean {
+  if (safeGetStorage(KEY_PERSIST_STORAGE_KEY) === "1") return true;
+  return Boolean(
+    safeGetFrom(window.localStorage, GEMINI_KEY_STORAGE_KEY) ||
+      safeGetFrom(window.localStorage, GITHUB_TOKEN_STORAGE_KEY),
+  );
 }
 
-export function setStoredGeminiKey(key: string): void {
-  safeSetStorage(GEMINI_KEY_STORAGE_KEY, key.trim());
+export function setKeyPersistenceEnabled(persist: boolean): void {
+  safeSetStorage(KEY_PERSIST_STORAGE_KEY, persist ? "1" : "");
+}
+
+export function getStoredGeminiKey(): string {
+  return safeGetSecret(GEMINI_KEY_STORAGE_KEY);
+}
+
+export function setStoredGeminiKey(key: string, persist = false): void {
+  safeSetSecret(GEMINI_KEY_STORAGE_KEY, key, persist);
 }
 
 export function getStoredGitHubToken(): string {
-  return safeGetStorage(GITHUB_TOKEN_STORAGE_KEY).trim();
+  return safeGetSecret(GITHUB_TOKEN_STORAGE_KEY);
 }
 
-export function setStoredGitHubToken(token: string): void {
-  safeSetStorage(GITHUB_TOKEN_STORAGE_KEY, token.trim());
+export function setStoredGitHubToken(token: string, persist = false): void {
+  safeSetSecret(GITHUB_TOKEN_STORAGE_KEY, token, persist);
 }
 
 export function buildAuthHeaders(): Record<string, string> {

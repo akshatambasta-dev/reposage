@@ -1,6 +1,9 @@
 # RepoSage — AI Codebase Intelligence Agent
 
+[![Live App](https://img.shields.io/badge/Live%20App-reposage--gamma.vercel.app-7cc4fa?style=flat)](https://reposage-gamma.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+> **Try it live:** **[https://reposage-gamma.vercel.app](https://reposage-gamma.vercel.app)** — paste any public GitHub repository URL to map its 3D dependency web and ask grounded questions with exact file-and-line citations. No account required.
 
 RepoSage is a **read-only**, evidence-grounded AI codebase intelligence platform. It parses Python and JavaScript/TypeScript repositories with Tree-sitter, indexes semantic chunks in **Qdrant** and lexical identifiers in **SQLite FTS5**, tracks code relationships in a lightweight **SQLite code graph**, and runs a **bounded LangGraph investigation workflow** powered by the **Gemini API** (`google-genai`).
 
@@ -101,58 +104,14 @@ The evaluation script writes reproducible JSON and Markdown reports to `evaluati
 
 ---
 
-## Hosted Public Website Deployment
+## Security & API Key Privacy
 
-For a **\$0/month** public web deployment with **no credit card required**, deploy both the Vite frontend and FastAPI backend together on **Vercel Hobby** using **Vercel Services** ([`vercel.json`](vercel.json)) and Python Fluid Compute. A free-tier **Render** blueprint is also included as an alternative.
+RepoSage uses **Bring Your Own Key (BYOK)** on the public site so you stay in control of your API usage and credentials. You don't have to take our word for it — the entire request path is open-source and verifiable:
 
-### 1. All-in-One on Vercel Hobby (Recommended \$0 Free)
-
-Root [`vercel.json`](vercel.json) composes both services under one URL (zero CORS configuration needed):
-
-- **Frontend (`frontend/`):** Static Vite build with SPA fallback to `/index.html`.
-- **Backend (`backend/`):** Python FastAPI function (`main:app`, Fluid Compute, 300s max duration, lightweight deps without `sentence-transformers`/`torch`).
-- **Recommended Vercel Environment Variables:**
-  - `REPOSAGE_ENV=production`
-  - `REPOSAGE_PUBLIC_MODE=true`
-  - `REPOSAGE_EMBEDDING_PROVIDER=hash` (`384` dims, \$0 cost; or `gemini` with `768` dims if you set a server `GEMINI_API_KEY`)
-  - `REPOSAGE_RATE_LIMIT_ENABLED=true`
-  - `REPOSAGE_DATA_DIR=/tmp/reposage_data`, `REPOSAGE_DB_PATH=/tmp/reposage_data/reposage.db`, `REPOSAGE_QDRANT_PATH=/tmp/reposage_data/qdrant_storage`
-  - *(Optional)* `GITHUB_TOKEN` (raises GitHub API limit from 60 to 5,000 req/hr) and `REPOSAGE_QDRANT_URL` / `REPOSAGE_QDRANT_API_KEY` for persistent free-tier Qdrant Cloud vectors.
-- *Note:* Serverless `/tmp` storage is ephemeral across cold starts (public GitHub repos re-index in ~1–4s).
-
-### 2. Backend Alternative: Render Free (`render.yaml`)
-
-*(Note: Hugging Face Spaces now requires a paid PRO plan for Docker/Gradio compute Spaces.)* This repository includes a free-tier Render Blueprint in [`render.yaml`](render.yaml) that builds [`backend/Dockerfile.hosted`](backend/Dockerfile.hosted):
-
-- **Lightweight image (512 MB–1 GB RAM friendly):** Excludes `sentence-transformers` and `torch`.
-- **$0 Free-tier defaults (`plan: free`):** Targets Render's Free plan with **no paid persistent disk** (ephemeral `/app/data` resets on container restart and spins down after ~15 minutes of inactivity). Uses zero-cost `hash` embeddings (`REPOSAGE_EMBEDDING_PROVIDER=hash`, `REPOSAGE_EMBEDDING_DIM=384`) by default; optionally switch to `REPOSAGE_EMBEDDING_PROVIDER=gemini` with `REPOSAGE_EMBEDDING_DIM=768` if you configure a server `GEMINI_API_KEY`.
-- **Public-mode defaults:** Sets `REPOSAGE_PUBLIC_MODE=true` and enables rate limiting (`REPOSAGE_RATE_LIMIT_ENABLED=true`).
-- **Bring Your Own Key (BYOK):** End users can supply their own Gemini key per request. You can leave `GEMINI_API_KEY` empty for pure BYOK or set a fallback server key.
-- **Optional environment variables to configure in Render:**
-  - `REPOSAGE_CORS_ORIGINS` — your deployed Vercel frontend origin (comma-separated if multiple)
-  - `GEMINI_API_KEY` — optional server default Gemini API key
-  - `GITHUB_TOKEN` — optional read-only token for higher GitHub API rate limits
-  - `REPOSAGE_QDRANT_URL` and `REPOSAGE_QDRANT_API_KEY` — optional, for Qdrant Cloud free tier persistent vectors
-
-### 2. Frontend on Vercel (`frontend/vercel.json`)
-
-Deploy the `frontend/` directory as a Vercel project:
-
-- Set **Root Directory** to `frontend` (uses [`frontend/vercel.json`](frontend/vercel.json) with `framework: "vite"`, `buildCommand: "npm run build"`, `outputDirectory: "dist"`, and SPA rewrite to `/index.html`).
-- Set the environment variable `VITE_API_BASE_URL` to your deployed Render backend URL (for example, your `https://<service-name>.onrender.com` URL without a trailing slash).
-
-### Scaling Beyond 1 Instance
-
-A single Render instance with a persistent `/app/data` disk works well for SQLite and embedded Qdrant storage. Because SQLite and on-disk Qdrant are local to one instance, **scaling beyond 1 backend instance** requires moving state to external managed services:
-
-- **Vectors:** Configure **Qdrant Cloud** via `REPOSAGE_QDRANT_URL` and `REPOSAGE_QDRANT_API_KEY`.
-- **Relational metadata / state:** Configure a **managed Postgres** database via `REPOSAGE_DATABASE_URL`.
-
----
-
-## Security & Privacy
-
-- **BYOK API Keys Stay Stateless:** When users bring their own Gemini API key, the frontend sends it per request via the `X-Gemini-API-Key` HTTP header. Keys are never stored in the server database.
+- **Tab-Only Storage by Default:** Keys entered in the web app are kept in `sessionStorage` (wiped automatically when you close the tab) unless you explicitly opt in to remembering them in your browser. See [`frontend/src/services/api.ts`](frontend/src/services/api.ts).
+- **Stateless Request Header — Never Stored or Logged:** Your Gemini key is forwarded only in the `X-Gemini-API-Key` HTTPS header for the active request, used in-memory to call the Gemini API, and immediately discarded. It is never written to SQLite, Qdrant, disk, or server logs. Verify directly in [`backend/app/api/request_context.py`](backend/app/api/request_context.py) and [`backend/app/api/chat.py`](backend/app/api/chat.py).
+- **Verify in 10 Seconds:** Open your browser's DevTools → **Network** tab while asking a question. RepoSage has zero third-party analytics, trackers, or telemetry endpoints — requests only go to `/api/*`.
+- **Use a Free, Revocable Key (or Run Locally):** You can generate a free-tier key in [Google AI Studio](https://aistudio.google.com/apikey) and revoke it anytime, or run RepoSage locally via Docker above so keys never leave your own machine.
 - **Strictly Read-Only Analysis:** RepoSage never executes repository code, install scripts, or LLM-generated shell commands.
 - **Secret, Lockfile & Binary Exclusion:** Ingestion guards exclude common secret files (such as `.env` files and private keys), lockfiles, binaries, and oversized files/repositories while enforcing path-traversal checks.
 - **Untrusted Evidence Boundary:** Indexed repository contents are treated strictly as untrusted data/evidence, never as instructions to the agent.

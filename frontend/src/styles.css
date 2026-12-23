@@ -3710,3 +3710,65 @@ body,
   align-items: center;
   justify-content: space-between;
 }
+
+.key-remember-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.key-remember-row input[type="checkbox"] {
+  accent-color: var(--accent-primary);
+  width: 13px;
+  height: 13px;
+  cursor: pointer;
+}
+
+.key-trust-box {
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(124, 196, 250, 0.16);
+  background: rgba(124, 196, 250, 0.045);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.key-trust-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.key-trust-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.key-trust-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+  font-size: 11px;
+}
+
+.key-trust-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

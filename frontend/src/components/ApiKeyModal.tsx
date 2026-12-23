@@ -1,12 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { motion } from "motion/react";
-import { Eye, EyeOff, KeyRound, Trash2, X } from "lucide-react";
+import { ExternalLink, Eye, EyeOff, KeyRound, ShieldCheck, Trash2, X } from "lucide-react";
 import {
   getStoredGeminiKey,
   getStoredGitHubToken,
+  isKeyPersistenceEnabled,
+  setKeyPersistenceEnabled,
   setStoredGeminiKey,
   setStoredGitHubToken,
 } from "../services/api";
+
+const REPO_BLOB_BASE =
+  "https://github.com/akshatambasta-dev/reposage/blob/main";
 
 interface ApiKeyModalProps {
   publicMode: boolean;
@@ -23,6 +28,9 @@ export function ApiKeyModal({
 }: ApiKeyModalProps) {
   const [geminiKey, setGeminiKey] = useState(() => getStoredGeminiKey());
   const [githubToken, setGithubToken] = useState(() => getStoredGitHubToken());
+  const [rememberInBrowser, setRememberInBrowser] = useState(() =>
+    isKeyPersistenceEnabled(),
+  );
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showGithubToken, setShowGithubToken] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -39,17 +47,24 @@ export function ApiKeyModal({
     e.preventDefault();
     const cleanGemini = geminiKey.trim();
     const cleanGithub = githubToken.trim();
-    setStoredGeminiKey(cleanGemini);
-    setStoredGitHubToken(cleanGithub);
+    setKeyPersistenceEnabled(rememberInBrowser);
+    setStoredGeminiKey(cleanGemini, rememberInBrowser);
+    setStoredGitHubToken(cleanGithub, rememberInBrowser);
     setGeminiKey(cleanGemini);
     setGithubToken(cleanGithub);
     onKeysChanged(Boolean(cleanGemini));
-    setSavedNotice("Keys saved in this browser.");
+    setSavedNotice(
+      rememberInBrowser
+        ? "Saved in this browser (localStorage)."
+        : "Saved for this tab only (cleared when you close the tab).",
+    );
   };
 
   const handleClear = () => {
-    setStoredGeminiKey("");
-    setStoredGitHubToken("");
+    setKeyPersistenceEnabled(false);
+    setRememberInBrowser(false);
+    setStoredGeminiKey("", false);
+    setStoredGitHubToken("", false);
     setGeminiKey("");
     setGithubToken("");
     onKeysChanged(false);
@@ -133,7 +148,7 @@ export function ApiKeyModal({
                 </button>
               </div>
               <span className="key-hint">
-                Stored only in this browser and sent per request via header — never saved to the server database.
+                Kept in this tab only by default (wiped on tab close) and sent per request via HTTPS header.
               </span>
             </label>
 
@@ -166,18 +181,69 @@ export function ApiKeyModal({
               </span>
             </label>
 
-            <p className="key-hint" style={{ margin: 0 }}>
-              Need a Gemini key? Create one in{" "}
-              <a
-                className="key-link"
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Google AI Studio
-              </a>
-              .
-            </p>
+            <label className="key-remember-row">
+              <input
+                type="checkbox"
+                checked={rememberInBrowser}
+                onChange={(e) => {
+                  setRememberInBrowser(e.target.checked);
+                  setSavedNotice(null);
+                }}
+              />
+              <span>Remember in this browser across restarts (localStorage)</span>
+            </label>
+
+            <div className="key-trust-box">
+              <div className="key-trust-header">
+                <ShieldCheck size={13} color="#34d399" />
+                <span>How your key is handled</span>
+              </div>
+              <ul className="key-trust-list">
+                <li>Sent only in the <code className="mono">X-Gemini-API-Key</code> HTTPS header to call Gemini, then discarded.</li>
+                <li>Never saved to any database, disk, or server log — zero analytics or third-party trackers.</li>
+                <li>Free-tier keys from{" "}
+                  <a
+                    className="key-link"
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Google AI Studio
+                  </a>{" "}
+                  work and can be revoked anytime.
+                </li>
+              </ul>
+              <div className="key-trust-links">
+                <span className="key-hint">Inspect open-source code:</span>
+                <a
+                  className="key-link"
+                  href={`${REPO_BLOB_BASE}/backend/app/api/request_context.py`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  request_context.py
+                  <ExternalLink size={10} />
+                </a>
+                <a
+                  className="key-link"
+                  href={`${REPO_BLOB_BASE}/backend/app/api/chat.py`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  chat.py
+                  <ExternalLink size={10} />
+                </a>
+                <a
+                  className="key-link"
+                  href={`${REPO_BLOB_BASE}/frontend/src/services/api.ts`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  api.ts
+                  <ExternalLink size={10} />
+                </a>
+              </div>
+            </div>
 
             {savedNotice && (
               <div className="key-hint" style={{ color: "var(--accent-emerald)" }}>

@@ -590,17 +590,11 @@ export function RepoWeb3D({
 
   const tierLabels =
     formation === "layers"
-      ? (
-          [
-            { label: "ENTRY & ROUTES", y: -188, radius: 305 },
-            { label: "MODULES", y: 0, radius: 325 },
-            { label: "TESTS & DOCS", y: 196, radius: 285 },
-          ] as const
-        ).map(({ label, y, radius }) => {
-          const anchor = project3D({ x: 0, y, z: 0 }, 0, cam.pitch, cam.distance);
-          const x = Math.max(-520, -(radius + 52) * anchor.scale);
-          return { label, pos: { ...anchor, x } };
-        })
+      ? [
+          { label: "ROUTES & ENTRY", pos: project3D({ x: -370, y: -195, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
+          { label: "CORE MODULES", pos: project3D({ x: -405, y: 4, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
+          { label: "TESTS & DOCS", pos: project3D({ x: -345, y: 198, z: 0 }, cam.yaw, cam.pitch, cam.distance) },
+        ]
       : [];
 
   const activeEdgeBadges: { id: string; x: number; y: number; label: string; color: string }[] = [];
